@@ -1028,16 +1028,20 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       "cadena de BT-Settl con A_V libre (T_eff a 100 K, su 97.5 % a 10 K); el techo de la rejilla",
       guarda=lambda c: ("teff" in CR(c)["avlibre"][f"{O1}_drift"]["borde"]
                         and "teff" not in CR(c)["avlibre"][f"{O1}_btsettl"]["borde"]))
+    # 2026-11-04: dos frases. Desde el D.12 (paper PR #47) va otra entre ellas («With the other grids of Table B.7 …»)
     A("s41_cruce", "Sect. 4.1",
-      r"the companion is above it if its extinction exceeds «cruce»~mag. With the prior on \(A_V\), the fits of its "
+      r"the companion is above it if its extinction exceeds «cruce»~mag.",
+      dict(cruce=cruce), "cruce de signo (tres semillas y dos rejillas)", guarda=cruce_ok)
+    A("s41_avs", "Sect. 4.1",
+      r"With the prior on \(A_V\), the fits of its "
       r"spectra give «avs»~mag (Appendix~\ref{app:nir}). At \(A_V = 3.0\)~mag, the companion is «d30»~dex above the "
       r"noise level with the «n» grids. At \(A_V = 3.0\)--\(«av»\)~mag, \(\log(\lha/L_{\mathrm{bol}})\) is \(«l30»\) "
       r"to \(«lav»\), at the upper end",
-      dict(n=n_rej, cruce=cruce, avs=av12, d30=lambda c: rango(*RJ(c)["delta_12b_30"], d2), av=av_alto,
+      dict(n=n_rej, avs=av12, d30=lambda c: rango(*RJ(c)["delta_12b_30"], d2), av=av_alto,
            l30=lambda c: d1(lha_lbol(c, 3.0)), lav=lambda c: d1(lha_lbol(c, round(max(B6(c)["12b_av_prior"]), 1)))),
-      "cruce de signo; A_V con prior de 12 b, tres semillas y dos rejillas; Δ a 3.0 en la Tabla B.7; "
+      "A_V con prior de 12 b, tres semillas y dos rejillas; Δ a 3.0 en la Tabla B.7; "
       "log(L_Hα/L_bol): la L_Hα que da la L_acc de G3 con la relación de la config, reescalada a la A_V",
-      guarda=lambda c: cruce_ok(c) and RJ(c)["delta_12b_30"][0] > 0)
+      guarda=lambda c: RJ(c)["delta_12b_30"][0] > 0)
     A("s41_macc", "Sect. 4.1",
       r"At \(A_V = 3.0\)--\(«av»\)~mag, both rates are «dm»~dex higher (Eq.~\ref{eq:av_sensitivity}).",
       dict(av=av_alto, dm=lambda c: rango(dmacc(c, 3.0), dmacc(c, round(max(B6(c)["12b_av_prior"]), 1)), d2)),
