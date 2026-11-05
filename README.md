@@ -12,6 +12,7 @@
 >
 > La version publica vigente es la **v0.2.15** (DOI 10.5281/zenodo.23934209), la
 > que cita el paper. Estado detallado y pendiente vigente:
+> `docs/2026-11-05_handoff.md` (lo del 4 y 5 de noviembre),
 > `docs/2026-11-03_handoff.md` (lo del 3 de noviembre),
 > `docs/2026-11-02_handoff.md` (del 31 de octubre al 2 de noviembre),
 > `docs/2026-10-30_handoff.md` (lo del 30 de octubre) y `docs/2026-10-29_handoff.md`
@@ -371,9 +372,11 @@ trabajo delante, de modo que `ls docs/` los ordena cronologicamente. Son
 instantaneas: describen lo que se sabia ese dia, y los mas nuevos ganan a los
 viejos. Los mas utiles hoy:
 
-- `docs/2026-11-03_handoff.md`: **empieza por aqui.** Lo del 3 de noviembre (el
-  D.12 en el paper, `bandas_ir_compara.py`, la v0.2.15 y las pruebas del disco que
-  faltaban) y el pendiente vigente.
+- `docs/2026-11-05_handoff.md`: **empieza por aqui.** Lo del 4 y 5 de noviembre (el
+  paper con el peso por banda, ATMO con el peso, la comprobacion con ForMoSA y el
+  marco aire/vacio del IR) y el pendiente vigente.
+- `docs/2026-11-03_handoff.md`: lo del 3 de noviembre (el D.12 en el paper,
+  `bandas_ir_compara.py`, la v0.2.15 y las pruebas del disco que faltaban).
 - `docs/2026-11-02_handoff.md`: del 31 de octubre al 2 de noviembre (las bandas del
   IR en los ajustes de la T_eff, las opciones nuevas de `teff_bayes.py` y la
   propuesta del D.12).
