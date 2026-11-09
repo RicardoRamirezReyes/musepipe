@@ -141,7 +141,11 @@ class CubeQcM3Tests(unittest.TestCase):
             self.assertEqual(grown["aperture_correction"], "growth_curve")
             self.assertGreater(grown["flux_factor"], small["flux_factor"])
             self.assertAlmostEqual(grown["flux_factor"], 1.0, delta=0.03)
-            self.assertEqual(grown["status"], "green")
+            # Su ultimo paso (30 -> 38 px) aun sube 5.4 %: desde 2026-11-09 eso no es una
+            # meseta, el factor es una cota inferior y no sale green (cambiado con permiso
+            # del autor, 2026-11-09: «si, cambia el test»).
+            self.assertFalse(grown["growth_converged"])
+            self.assertEqual(grown["status"], "yellow")
 
     def test_truncation_correction_raises_factor_for_red_sed(self):
         import tempfile

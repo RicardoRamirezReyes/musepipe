@@ -143,9 +143,11 @@ STAGES: tuple[Stage, ...] = (
               "python -m musepipe.qc.cube_qc m1m2-sky "
               "--sky-spectrum {sky_spectra} "
               "--qc-output {stage_dir}/stage00q_qc.json",
-              # M3 (flujo absoluto vs Gaia RP).
+              # M3 (flujo absoluto vs Gaia RP). `{m3_cube}` es `m3_cube` del run si
+              # lo declara y si no `{cube}`: la curva de crecimiento de la primaria
+              # necesita ~3" de radio y el cubo de 200 px solo deja 2" (2026-11-09).
               "python -m musepipe.qc.cube_qc m3-flux --run-id {run_id} "
-              "--cube {cube} --aperture-correction growth_curve "
+              "--cube {m3_cube} --aperture-correction growth_curve "
               "--truncation-correction "
               "--qc-output {stage_dir}/stage00q_qc.json",
               # M4 (estadistica de cielo + diagnostico radial) y M5 (factores STAT).

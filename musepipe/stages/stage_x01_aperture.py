@@ -116,7 +116,11 @@ def stage_x01_config_from_run(
     cfg.setdefault("x01_bad_windows_A", _bad_windows_from_config(cfg))
     cfg.setdefault("x01_skyline_windows_A", cfg.get("skyline_windows_A", []))
     cfg.setdefault("x01_interpolated_windows_A", cfg.get("stage_e01_interpolated_windows_A", []))
-    cfg.setdefault("x01_wframe", cfg.get("wavelength_frame", "topocentric"))
+    # Sin default: si el run no declara el marco, `_wavelength_frame` lo lee de A4 y si
+    # no, `unavailable`. El "topocentric" que habia aqui se colaba como si fuera
+    # declarado y saltaba A4 (2026-11-09); los cubos de scipost con rvcorr=bary son
+    # baricentricos.
+    cfg.setdefault("x01_wframe", cfg.get("wavelength_frame"))
     cfg.setdefault("x01_bunit", cfg.get("cube_bunit", ""))
     return cfg
 

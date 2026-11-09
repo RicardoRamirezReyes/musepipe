@@ -637,6 +637,10 @@ def _launch_context(run_id: str) -> dict:
     }
     cubes = cfg.get("cube_files") or []
     ctx["cube"] = str(cubes[0]) if cubes else None
+    # A4/M3 mide la primaria hasta que su curva de crecimiento se aplana (~3"),
+    # y el cubo de 200 px no deja pasar de 2": el run puede declarar un recorte
+    # mas ancho de la MISMA combinacion (`m3_cube`). Sin la clave, el de siempre.
+    ctx["m3_cube"] = str(cfg.get("m3_cube") or "") or ctx["cube"]
     # Posición de la primaria: la mide B3 y queda en su QC, pero **en el marco
     # RECORTADO de B1** (`stage01c_qc.json` lo declara: su `input_cube` es el
     # stack de B2, 170x170). El `{cube}` de estas plantillas es `cube_files[0]`,
