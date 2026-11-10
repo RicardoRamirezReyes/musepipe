@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import load_run_config
+from ..io import write_json
 from ..models import validate_label
 from ..models.btsettl import BTSettlLibrary
 from ..models.extinction import CCMExtinction
@@ -266,9 +267,8 @@ def write_stage_g3_atmo_fit(rows, qc, primary, paths, *, make_plots=True):
              dchi2_teff_logg=primary["dchi2_teff_logg"],
              teff_axis=primary["teff_axis"], logg_axis=primary["logg_axis"],
              av_axis=primary["av_axis"])
-    paths["rows_json"].write_text(json.dumps(rows, indent=1, default=str))
-    (paths["paths"].stage_dir / "g3_atmo_fit_qc.json").write_text(
-        json.dumps(qc, indent=1, default=str))
+    write_json(paths["rows_json"], rows, indent=1, default=str)
+    write_json((paths["paths"].stage_dir / "g3_atmo_fit_qc.json"), qc, indent=1, default=str)
     out = {"npz": paths["npz"], "rows_json": paths["rows_json"]}
     if make_plots:
         out["plot_teff_av"] = _plot_map(

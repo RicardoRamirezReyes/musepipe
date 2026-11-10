@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import load_run_config
+from ..io import write_json
 from ..constants import MSUN_OVER_MJUP, RJUP_CM, RSUN_CM
 from ..models import validate_label
 from ..models.btsettl import BTSettlLibrary
@@ -432,7 +433,7 @@ def _sella_ajuste_atmosferico(atmo_qc_path, stops):
     qc = json.loads(path.read_text())
     qc["stops"] = list(stops)
     qc["usable_for_downstream"] = not stops
-    path.write_text(json.dumps(qc, indent=1, default=str))
+    write_json(path, qc, indent=1, default=str)
     return qc["usable_for_downstream"]
 
 
@@ -567,7 +568,7 @@ def run_stage_g3_all(run_id, *, project_root=None, make_figures=True):
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     with paths["consistency_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=CONSISTENCY_FIELDS, extrasaction="ignore")
         w.writeheader()
@@ -643,7 +644,7 @@ def finalize_systematics_limited(run_id, *, project_root=None):
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(final)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     with paths["consistency_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=CONSISTENCY_FIELDS, extrasaction="ignore")
         w.writeheader()

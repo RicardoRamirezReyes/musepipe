@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import load_run_config
+from ..io import write_json
 from ..models import validate_label
 from ..models.extinction import CCMExtinction
 from ..models.indices import indices_to_spt, measure_indices, select_in_range
@@ -568,8 +569,8 @@ def compute_stage_g3_template_fit(cfg, paths, *, fit_spec=None, per_channel=None
 
 def write_stage_g3_template_fit(rows, fit_json, paths):
     paths["paths"].ensure_base_dirs()
-    paths["fit_json"].write_text(json.dumps(fit_json, indent=1, default=str))
-    paths["rows_json"].write_text(json.dumps(rows, indent=1, default=str))
+    write_json(paths["fit_json"], fit_json, indent=1, default=str)
+    write_json(paths["rows_json"], rows, indent=1, default=str)
     return {"fit_json": paths["fit_json"], "rows_json": paths["rows_json"]}
 
 

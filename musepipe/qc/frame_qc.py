@@ -231,7 +231,8 @@ def run_phase(args: argparse.Namespace) -> int:
     if args.qc_output:
         qp = Path(args.qc_output)
         qp.parent.mkdir(parents=True, exist_ok=True)
-        qp.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        from musepipe.io import write_json
+        write_json(qp, qc, indent=2, trailing_newline=True)
 
     print(f"R5: {qc['conclusion']} "
           f"(FWHM median {summary['fwhm_median_px']:.2f}px, "

@@ -25,7 +25,7 @@ from musepipe.reduction.sky_zap import (
     compute_sky_residual_metrics,
     wavelength_mask,
 )
-from musepipe.io import cube_bunit, resolve_bunit, resolve_flux_unit
+from musepipe.io import cube_bunit, resolve_bunit, resolve_flux_unit, write_json
 from musepipe.reduction.verify import circular_aperture_mask, extract_aperture_spectrum
 from musepipe.stats import robust_sigma
 
@@ -1091,7 +1091,7 @@ def check_cube_phase(args: argparse.Namespace) -> int:
     )
     qc["cube"]["wavelength_frame_source"] = source
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    write_json(output, qc, indent=2, trailing_newline=True)
     print(json.dumps(qc["cube"], indent=2))
     return 0
 
@@ -1186,11 +1186,11 @@ def m3_flux_phase(args: argparse.Namespace) -> int:
         qc["m3_flux"] = m3
         qc["timestamp_utc"] = m3["measured_utc"]
         finalize_qc(qc)
-        qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, qc, indent=2, trailing_newline=True)
         print(f"Patched m3_flux in {qc_path}: status={m3.get('status')} factor={m3.get('flux_factor')}")
     else:
         qc_path.parent.mkdir(parents=True, exist_ok=True)
-        qc_path.write_text(json.dumps({"m3_flux": m3}, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, {"m3_flux": m3}, indent=2, trailing_newline=True)
         print(f"Wrote m3_flux to {qc_path}: status={m3.get('status')} factor={m3.get('flux_factor')}")
     return 0
 
@@ -1252,10 +1252,10 @@ def m1m2_sky_phase(args: argparse.Namespace) -> int:
         qc.update(payload)
         qc["timestamp_utc"] = stamp
         finalize_qc(qc)
-        qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, qc, indent=2, trailing_newline=True)
     else:
         qc_path.parent.mkdir(parents=True, exist_ok=True)
-        qc_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, payload, indent=2, trailing_newline=True)
     print(f"m1 offset={m1.get('offset_median_A'):+.4f} A scatter={m1.get('residual_scatter_A'):.4f} ({m1.get('status')}) | "
           f"m2 LSF@Halpha={m2.get('lsf_fwhm_at_halpha_A'):.3f} A ({m2.get('status')}) | "
           f"exposures={n_files}, m1_meas={m1.get('n_measurements')} -> {qc_path}")
@@ -1655,7 +1655,7 @@ def m4m5_phase(args: argparse.Namespace) -> int:
     qc["timestamp_utc"] = stamp
     finalize_qc(qc)
     qc_path.parent.mkdir(parents=True, exist_ok=True)
-    qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    write_json(qc_path, qc, indent=2, trailing_newline=True)
     print(
         f"m4 R={m4['R']:.4f} bias/rms={m4['median_bias'] / m4['rms_continuum']:.4f} "
         f"({m4['status']}) | m5 spaxel={m5['factor_spaxel_median']:.3f} "
@@ -1709,7 +1709,7 @@ def finalize_phase(args: argparse.Namespace) -> int:
     if after == before:
         print(f"{qc_path}: already finalized, unchanged")
         return 0
-    qc_path.write_text(after, encoding="utf-8")
+    write_json(qc_path, qc, indent=2, trailing_newline=True)
     detail = qc.get("status_detail") or {}
     issues = qc.get("open_issues") or []
     print(

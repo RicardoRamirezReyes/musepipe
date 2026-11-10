@@ -17,7 +17,7 @@ import numpy as np
 
 from ..config import load_run_config
 from ..constants import MSUN_OVER_MJUP, RJUP_CM, RSUN_CM
-from ..io import flux_unit_cgs, read_stage00q_qc
+from ..io import flux_unit_cgs, read_stage00q_qc, write_json
 from ..models import validate_label
 from ..models.accretion import combine_accretion, line_lacc, mdot_mc
 from ..models.extinction import CCMExtinction
@@ -328,7 +328,7 @@ def write_stage_g3(rows, qc, paths):
     with paths["table_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader(); w.writerows(rows)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     return {"table": paths["table_csv"], "qc_json": paths["qc_json"]}
 
 

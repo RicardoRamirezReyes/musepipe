@@ -16,7 +16,7 @@ import numpy as np
 
 from ..config import load_run_config
 from ..constants import MSUN_OVER_MJUP
-from ..io import read_stage00q_qc
+from ..io import read_stage00q_qc, write_json
 from ..models import validate_label
 from ..models.derived import plot_hrd, run_mc_chain
 from ..models.manifest import library_root
@@ -125,7 +125,7 @@ def compute_stage_g3_derived(cfg, paths, *, atmo_result=None, track_grids=None):
 
 def write_stage_g3_derived(rows, mc, paths, track_grids=None, *, make_plot=True):
     paths["paths"].ensure_base_dirs()
-    paths["rows_json"].write_text(json.dumps(rows, indent=1, default=str))
+    write_json(paths["rows_json"], rows, indent=1, default=str)
     by_fam = mc["mass_posterior_by_family"]
     np.savez(paths["mass_posterior"],
              combined=np.asarray(mc["mass_posterior_combined"], float),
