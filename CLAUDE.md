@@ -264,6 +264,11 @@ So that a new test does not scatter (structure audit, `docs/2026-10-29_auditoria
   paper tables: `_de_la_tabla`/`_de_rejillas` keep only chains whose json keys are all known and paper-valued), and
   `modelo_de_cadena` reads it back. Comparing a batch of chains is a new script (like `mascaras_muse_compara.py`),
   not another `teff_bayes` subcommand. `ajusta` refuses to overwrite a label and records its provenance in the json.
+  **One exception, by the author's decision 5 (2026-11-05):** the band weight (`--banda-una-vez`, json `banda_una_vez`)
+  is the paper's reference form, so it is in `CLAVES_JSON`, not `VARIANTES_JSON`. The form comes from the chain set:
+  `scripts/cadenas_con_peso.py` gathers the weighted twins under the labels of the paper chains
+  (`~/muse_sesion_20261105/cadenas_con_peso`), the usual folders give the unweighted form that the paper also quotes,
+  and `teff_bayes.forma_peso` stops any script that mixes the two.
 - **Chains, batches and analysis outputs** live outside the repo, in a session folder; test chains get their own
   folder, never inside the paper chains (`halpha_criterios` draws from one RNG in file order).
 - **A new test** is a new file `tests/test_<script>_<check>.py` that finds data and loads scripts through

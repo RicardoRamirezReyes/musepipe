@@ -34,6 +34,12 @@ Uso (las cadenas del paper y las de las pruebas, en las carpetas de la máquina 
     python scripts/disco_pruebas_ajuste.py --project-root RAIZ_CON_RUNS --cadenas ~/muse_noche_20261024_c4/cadenas \\
         --variantes ~/muse_noche_20261029_disco/lote/res --variantes ~/muse_noche_20261030/lote/res \\
         --variantes ~/muse_noche_20261030/lote_pl3000/res --json salida.json --md salida.md
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -110,6 +116,7 @@ def indice(K, V):
             if k in out:
                 raise SystemExit(f"dos cadenas para {k}: {out[k]['_json']} y {d['_json']}")
             out[k] = d
+    tb.forma_peso(out.values(), "las cadenas del paper y las de las pruebas del disco")   # una sola forma del peso
     return out
 
 

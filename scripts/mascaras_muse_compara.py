@@ -27,6 +27,11 @@ Uso (las cadenas del paper y las de las variantes, en las carpetas de la máquin
         --cadenas ~/muse_noche_20261024_c4/cadenas --cadenas ~/muse_sesion_20261026/claudio/atmo/res/atmo1500 \\
         --variantes ~/muse_sesion_20261028/mascaras_muse/lote/res --variantes ~/muse_sesion_20261028/ventanas_lineas/lote/res \\
         --tex paper/main.tex --json salida.json --md salida.md
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda; las variantes de
+máscaras y ventanas no tienen gemelas con peso, así que el D.6 compara cadenas sin peso con sus referencias sin
+peso (las carpetas de siempre), y lo dice. Una pareja de formas distintas hace parar el script
+(`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -126,6 +131,7 @@ def calcula(referencias, variantes, entradas):
         if r is None:
             sin_pareja.append(d["etiqueta"])
             continue
+        tb.forma_peso([r, d], "una variante y su referencia")   # las dos con la misma forma del peso por banda
         a, b = resumen_cadena(r, entradas[d["slug"]]), resumen_cadena(d, entradas[d["slug"]])
         cambio = {q: b[c] - a[c] for q, (c, _) in CANTIDADES.items()}
         parejas.append(dict(variante=nombre_variante(v), slug=d["slug"], rejilla=clave(d)[1], av_fija=d.get("av_fija"),

@@ -76,6 +76,12 @@ uso (las cadenas del paper, C4 v2 `decoupled_c0`):
 
 Sale con 1 si la Tabla B.7 no se reproduce fila a fila (con `--tex`) o si algún modelo reconstruido no da el
 `logl_max` de su cadena.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 

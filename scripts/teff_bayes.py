@@ -129,7 +129,15 @@ IR una vez: el término de la verosimilitud de cada segmento del IR se multiplic
 de su banda que entran en el ajuste. 12 b lleva dos J (NIFS y OSIRIS) y 42B b dos H y dos K, así que sin la opción esas
 bandas pesan el doble; con ella, dos espectros de la misma banda pesan lo que uno, sin elegir cuál (`--quita-ir`
 elige). MUSE pesa 1. Es una verosimilitud templada: su ln Z no se compara con el de una cadena sin la opción. La
-etiqueta lleva `bandaunavez` y el json `banda_una_vez`; no entra en las tablas.
+etiqueta lleva `bandaunavez` y el json `banda_una_vez`.
+
+**El peso es la forma de referencia del paper** (decisión 5 del autor, 2026-11-05: «adoptar B, pero el paper y el
+reporte deben tanto mencionar el peso como indicar cómo sería si no se aplicara el peso»). Por eso `banda_una_vez` ya
+no es una variante (salió de `VARIANTES_JSON` y está en `CLAVES_JSON`): las cadenas con peso y sin él entran las dos
+en las tablas, y la FORMA la da el conjunto de cadenas que se le pasa a cada script: las del paper con peso son las
+de `scripts/cadenas_con_peso.py` (cada cadena del paper que ve el IR cambiada por su gemela con peso, con la
+etiqueta de la original); las carpetas de siempre dan la forma sin peso, que el paper también da. `forma_peso` se
+para si un conjunto mezcla las dos.
 
 `--cov-banda` (pedido del autor del 2026-11-02, «prepara la opción y la prueba con plantillas») cambia la verosimilitud
 diagonal por una gaussiana con covarianza, banda a banda (MUSE, J, H, K). Sin la opción, el error del modelo, f_b·m,
@@ -460,7 +468,7 @@ INTERVALOS_MUSE = {"extremos": ((6300.0, 6900.0), (9000.0, 9350.0)), "azul": ((6
 VARIANTES_JSON = {"mascara_muse": "paper", "ventana_lineas_kms": None, "ventana_halpha_kms": None,
                   "rk_fijo": None, "td_rango": None, "quita_muse": None, "inyecta_polvo": None, "muse_nativo": False,
                   "ens_vr": None, "ruido_de": None, "anclas_ir": None, "quita_ir": None, "pendiente_ir": None,
-                  "banda_una_vez": False, "cov_banda": False}
+                  "cov_banda": False}
 #: `--cov-banda` (2026-11-02): el rango (Å) del prior log-uniforme de la longitud de correlación ℓ_b del error del
 #: modelo. Abajo, 1 Å deja la covarianza casi diagonal (los píxeles están a ≥ 15 Å); arriba, 1000 Å es menos que la
 #: anchura de cada banda, para que el proceso no sea solo un factor de escala más (que se comería el anclaje a la
@@ -477,7 +485,10 @@ CLAVES_JSON = frozenset({
     "etiqueta", "slug", "run", "modo", "av", "av_fija", "rejilla", "datos", "r_analisis", "degrada", "tracks",
     "nlive", "semilla", "ejes", "nodos_interpolados", "ndim", "nombres", "segundos", "ncall", "logz", "logz_err",
     "logl_max", "chi2nu_mejor", "chi2nu_mejor_inflado", "mejor", "verdad", "posterior", "n_puntos", "procedencia",
-    "fraccion_en_rejilla", "teff", "logg", "r_rj", "masa_mjup"})
+    "fraccion_en_rejilla", "teff", "logg", "r_rj", "masa_mjup",
+    # el peso por banda: la forma de referencia desde el 2026-11-05 (decisión 5); la da el conjunto de cadenas
+    # (`forma_peso`), no esta lista
+    "banda_una_vez"})
 #: el muestreador de `corre` (la procedencia de cada corrida los guarda)
 MUESTREO = dict(sample="rslice", bound="multi", dlogz=0.5)
 
@@ -1739,6 +1750,32 @@ def _es_variante(d):
     return any(not k.startswith("_") and k not in CLAVES_JSON and k not in VARIANTES_JSON for k in d)
 
 
+#: las dos formas del peso por banda (decisión 5 del autor, 2026-11-05): con peso, la de referencia del paper; sin
+#: peso, la que el paper da también
+CON_PESO, SIN_PESO = "con peso", "sin peso"
+
+
+def le_cambia_el_peso(d):
+    """¿Cambia el peso por banda a esta cadena? Solo si ajusta los espectros del IR: no con `--datos muse` (que
+    `valida_banda_una_vez` rechaza) ni en `evo_solo` (que no ajusta espectros)."""
+    return d.get("datos", "todo") != "muse" and d.get("modo") != "evo_solo"
+
+
+def forma_peso(ds, donde="las cadenas"):
+    """La forma de un conjunto de cadenas respecto al peso por banda: `CON_PESO` si todas las que ven el IR llevan
+    `banda_una_vez`, `SIN_PESO` si ninguna, None si ninguna ve el IR. Si las mezcla, SystemExit: una cifra del paper
+    nunca combina las dos formas. Pasaría si a un script se le dan a la vez las carpetas de las dos, o si a
+    `cadenas_con_peso.py` le faltó una gemela y una carpeta de siempre rellena el hueco."""
+    ds = list(ds)
+    con = [d for d in ds if le_cambia_el_peso(d) and d.get("banda_una_vez")]
+    sin = [d for d in ds if le_cambia_el_peso(d) and not d.get("banda_una_vez")]
+    if con and sin:
+        ej = lambda xs: ", ".join(str(d.get("etiqueta")) for d in xs[:3])  # noqa: E731
+        raise SystemExit(f"{donde}: mezclan las dos formas del peso por banda ({len(con)} con peso, p. ej. {ej(con)}; "
+                         f"{len(sin)} sin peso, p. ej. {ej(sin)})")
+    return CON_PESO if con else SIN_PESO if sin else None
+
+
 def _de_la_tabla(d):
     """Una corrida sobre los datos (no plantilla ni inyección), `libre`, con la A_V fija o con el prior, con
     todos los espectros (no `--datos muse|ir`), con una de las rejillas del paper (`NOMBRE_REJILLA`), a R = 500 y
@@ -1754,7 +1791,9 @@ def filas_tabla(corridas, deltas, nombres):
     slug -> nombre en el texto), por rejilla y con A_V 1.8, 3.0 y con prior, la mediana y el 16–84 % de T_eff,
     log g, R, A_V, r_K, el error de modelo en MUSE y Δ, y ln Z relativo al mejor ajuste del compañero. `deltas`:
     etiqueta -> `percentiles` del margen. Solo las corridas `libre` con A_V fija o con prior; una A_V fija va
-    sin intervalo; las plantillas e inyecciones (`verdad`) no entran."""
+    sin intervalo; las plantillas e inyecciones (`verdad`) no entran. Todas con la misma forma del peso
+    (`forma_peso`)."""
+    forma_peso([d for d in corridas if _de_la_tabla(d)], "la tabla de las cadenas (B.6)")
     filas = []
     for slug, nombre in nombres.items():
         suyas = [d for d in corridas if d["slug"] == slug and _de_la_tabla(d)]
@@ -1831,7 +1870,7 @@ def pares_que_encierran(plantillas, teff):
     return [(a, b) for a, b in zip(cc, cc[1:]) if min(a["teff"], b["teff"]) <= teff <= max(a["teff"], b["teff"])]
 
 
-def tipo_equivalente(plantillas, teff, rejilla=None):
+def tipo_equivalente(plantillas, teff, rejilla=None, ambiguo="error"):
     """El tipo espectral equivalente de un compañero: su T_eff (con el prior en A_V) entre las de plantillas de
     tipo conocido ajustadas con la MISMA rejilla y el ruido del compañero (Tabla B.5 y Sects. 4.1–4.2 del paper).
 
@@ -1841,12 +1880,22 @@ def tipo_equivalente(plantillas, teff, rejilla=None):
       (DRIFT-PHOENIX con el ruido de ROXs 12 b, cuyas M6.5–M8 dan 2960–2990 K; `autor_9b.md` §2 del 2026-10-23).
     - Ningún par, y más fría que todas: `posterior` al tipo más tardío («≥L1»: tan fría como la plantilla más fría
       de ese tipo o más). Más caliente que todas: `anterior` al más temprano.
-    - Más de un par: ambiguo (`ValueError`); el tipo no es una lectura única y hay que mirarlo.
+    - Más de un par: ambiguo. Con `ambiguo='error'` (por defecto), `ValueError`: el tipo no es una lectura única y
+      hay que mirarlo. Con `ambiguo='rango'`, clase `ambiguo` y el rango de los tipos de los pares, del más temprano
+      al más tardío (con el peso por banda le pasa a ROXs 42B b con DRIFT-PHOENIX: M9–M9 y M9–M9.5 dan M9–M9.5,
+      2026-11-05), para que el texto lo diga.
 
-    Devuelve dict(clase='par'|'una'|'posterior'|'anterior', tipos=(spt, ...), pares=[...], saturadas=[...])."""
+    Devuelve dict(clase='par'|'una'|'posterior'|'anterior'|'ambiguo', tipos=(spt, ...), pares=[...],
+    saturadas=[...])."""
+    if ambiguo not in ("error", "rango"):
+        raise ValueError(f"ambiguo={ambiguo!r}: 'error' o 'rango'")
     pares = pares_que_encierran(plantillas, teff)
     if len(pares) > 1:
-        raise ValueError("tipo equivalente ambiguo: " + ", ".join(f"{a['spt']}–{b['spt']}" for a, b in pares))
+        if ambiguo == "error":
+            raise ValueError("tipo equivalente ambiguo: " + ", ".join(f"{a['spt']}–{b['spt']}" for a, b in pares))
+        ps = sorted({p["spt"]: p["codigo"] for ab in pares for p in ab}.items(), key=lambda x: x[1])
+        tipos = (ps[0][0],) if len(ps) == 1 else (ps[0][0], ps[-1][0])
+        return dict(pares=[(a["spt"], b["spt"]) for a, b in pares], saturadas=[], clase="ambiguo", tipos=tipos)
     satura = []
     if rejilla is not None:
         x0, paso, n = REJILLAS[rejilla]["teff"]
@@ -1873,7 +1922,9 @@ def filas_rejillas(corridas, deltas, nombres):
     (orden de `REJILLAS_TABLA`, primero a R = 500 y después a R = 250), la mediana y el 16–84 % de T_eff, log g y
     A_V del ajuste con el prior en A_V, la mediana de Δ con A_V 1.8, 3.0 y con el prior, y el ln Z del ajuste con
     el prior menos el de BT-Settl a la misma resolución. Un valor con el 2.5 o el 97.5 % en el borde de su rejilla
-    lleva `\\tablefootmark{a}`. `deltas`: etiqueta -> `percentiles` del margen. Lo que falta va como `\\ldots`."""
+    lleva `\\tablefootmark{a}`. `deltas`: etiqueta -> `percentiles` del margen. Lo que falta va como `\\ldots`.
+    Todas con la misma forma del peso (`forma_peso`)."""
+    forma_peso([d for d in corridas if _de_rejillas(d)], "la tabla de rejillas (B.7)")
     filas = []
     for slug, nombre in nombres.items():
         suyas = {}

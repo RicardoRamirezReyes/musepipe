@@ -24,6 +24,12 @@ literatura seria inventar la comparacion que la figura existe para hacer.
 `teff_corner` necesita los directorios de `scripts/teff_bayes.py ajusta` con las
 cadenas (`--teff-chains DIR`, repetible: uno por rejilla). No son productos de la
 cadena y no viven en runs/, asi que no hay directorio por defecto: sin ellos para.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -1918,9 +1924,9 @@ def _series_corner(cadenas, slug):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if d["slug"] != slug or not tb._de_la_tabla(d) or d.get("av_fija") is not None:
-            continue
+    suyas = [d for d in tb._carga(cadenas) if d["slug"] == slug and tb._de_la_tabla(d) and d.get("av_fija") is None]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} en {cadenas}")   # nunca las dos formas del peso por banda
+    for d in suyas:
         rejilla = d.get("rejilla", "btsettl")
         if rejilla in series:
             raise SystemExit(f"dos cadenas con prior de {slug} y {rejilla} en {cadenas}: pasa una sola muestra")
@@ -1937,11 +1943,12 @@ def _series_corner_datos(cadenas, slug, rejilla="btsettl"):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
-                or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
-                or d.get("r_analisis", 500) != 500 or tb._es_variante(d)):
-            continue
+    suyas = [d for d in tb._carga(cadenas)
+             if not (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
+                     or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
+                     or d.get("r_analisis", 500) != 500 or tb._es_variante(d))]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} y {rejilla} en {cadenas}")   # nunca las dos formas del peso
+    for d in suyas:
         datos = d.get("datos", "todo")
         if datos in series:
             raise SystemExit(f"dos cadenas con prior de {slug}, {rejilla} y datos {datos} en {cadenas}")

@@ -23,8 +23,11 @@ salen de `targets/` (`teff_cifras_texto.fija_objetos`), y de cada uno sus espect
 la de 2000 K para ROXs 12 b y la extendida a 1500 K para ROXs 42B b), y `ATMO_PLANTILLAS` sobre las plantillas; las
 rejillas de la Tabla D.4 son las de la Tabla B.7 con las cuatro formas, menos BT-Settl, DRIFT-PHOENIX y ATMO.
 
-Cuatro formas de tratar el IR (MUSE + IR, semilla 1): «ref» = cada espectro con peso uno y sin inclinación (las
-cadenas de las Tablas B.6 y B.7), «peso», «incl» (±0.3) y «las dos». T = la mediana de T_eff (`posterior.teff`);
+Cuatro formas de tratar el IR (MUSE + IR, semilla 1): «ref» = cada espectro con peso uno y sin inclinación, «peso»,
+«incl» (±0.3) y «las dos». Desde la decisión 5 del autor (2026-11-05), las Tablas B.5–B.7 son las del peso, y «ref»
+es la forma SIN el peso que el paper también da (en las Tablas D.3 y D.4, la columna «Unweighted»). Por eso
+`--cadenas` son las carpetas de siempre (sin el peso), no las de `cadenas_con_peso.py`: las cadenas con peso de ahí
+chocarían, con la misma clave, con las de los lotes de `--variantes`. T = la mediana de T_eff (`posterior.teff`);
 Δ = la mediana del margen sobre el nivel cromosférico (`teff_bayes.margen_de_corrida`, el de la Tabla B.7).
 
 Lo que da (todo con su clave en el json y en el informe):
@@ -897,7 +900,7 @@ def cifras_texto(res):
       f"of the fit with the prior, from \\({_f(avb['peso']['av'], 2)}\\) to \\({_f(avb['ref']['av'], 2)}\\)~mag")
     crb = bt["cruces"]
     c("BT-Settl, 12 b: A_V del cruce en las cuatro formas", crb,
-      f"sign at \\({_f(crb['ref']['cruce'], 1)}\\)~mag in the form of Table~\\ref{{tab:teff_chains}}, at "
+      f"sign at \\({_f(crb['ref']['cruce'], 1)}\\)~mag without the weight, at "
       f"\\({_f(crb['peso']['cruce'], 1)}\\)~mag with the weight, at \\({_f(crb['incl']['cruce'], 1)}\\)~mag with the free "
       f"slopes, and at \\({_f(crb['las dos']['cruce'], 1)}\\)~mag with both")
     c("DRIFT, 12 b: lo más que mueven T las cuatro formas", dr["max_dT"],
@@ -909,7 +912,7 @@ def cifras_texto(res):
       f"\\(3.0\\)~mag, and between \\({_f(dpd['None'][0], 2, True)}\\) and \\({_f(dpd['None'][1], 2, True)}\\)~dex with the prior")
     crd = dr["cruces"]
     c("DRIFT, 12 b: A_V del cruce", crd,
-      f"sign at \\({_f(crd['ref']['cruce'], 1)}\\)~mag in the form of Table~\\ref{{tab:teff_chains}}, at "
+      f"sign at \\({_f(crd['ref']['cruce'], 1)}\\)~mag without the weight, at "
       f"\\({_f(crd['peso']['cruce'], 1)}\\)~mag with the weight, at \\({_f(crd['incl']['cruce'], 1)}\\)~mag with the free "
       f"slopes, and at \\({_f(crd['las dos']['cruce'], 1)}\\)~mag with both")
     cz = D["cruces_12b"]
@@ -948,7 +951,7 @@ def cifras_texto(res):
       f"\\({_f(n12['delta_prior'][1], 2, True)}\\)~dex")
     pf = cz["por_forma"]
     c("otras rejillas, 12 b: A_V del cruce por forma", pf,
-      f"changes sign at {_rr(pf['ref']['nuevas'], 1)}~mag in the form of Table~\\ref{{tab:teff_grids}}, at "
+      f"changes sign at {_rr(pf['ref']['nuevas'], 1)}~mag without the weight, at "
       f"{_rr(pf['peso']['nuevas'], 1)}~mag with the weight, at {_rr(pf['incl']['nuevas'], 1)}~mag with the free slopes, "
       f"and at {_rr(pf['las dos']['nuevas'], 1)}~mag with both")
     ext = {(x["rejilla"], x["forma"]): x for x in cz["extrapolados"]}
