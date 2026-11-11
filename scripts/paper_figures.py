@@ -1829,11 +1829,13 @@ def nir_spectra(objetos, out: Path, paso=0.75):
 # Figs. companion_type_nir y companion_type_combined — la Fig. 5 con el IR
 # --------------------------------------------------------------------------
 
-def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5)):
+def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5), av_fija=True):
     """La Fig. 5 (`companion_type`) para el ajuste de plantillas de `scripts/tipo_ir_plantillas.py` a la A_V
     adoptada (la del apéndice B y la Tabla B.1): una curva por biblioteca, con su Δχ² respecto de su propio
     mínimo dividido por el χ²_ν mínimo del ajuste conjunto. El ajuste se rehace aquí con la misma función
-    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia."""
+    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia.
+    `av_fija=False` (2026-11-11): el mismo ajuste con A_V libre; el título de cada panel da entonces también la A_V
+    de la mejor plantilla."""
     from musepipe.constants import spt_code as _codigo
     from scripts import tipo_ir_plantillas as tp
 
@@ -1841,7 +1843,7 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
     fig, axes = plt.subplots(1, n, figsize=(ANCHO_DOBLE_IN, 2.35), sharey=True, squeeze=False)
     axes = axes[0]
     for i, obj in enumerate(objetos):
-        r = tp.ajuste(obj.slug, modo, av_fija=True)
+        r = tp.ajuste(obj.slug, modo, av_fija=av_fija)
         ax = axes[i]
         for j, (lib, prueba) in enumerate(r["bibliotecas"].items()):
             familia = tp.FAMILIAS[lib]
@@ -1868,7 +1870,8 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
         ax.set_xticks(ticks)
         ax.set_xticklabels(["M0", "M2", "M4", "M6", "M8", "L0", "L2", "L4"])
         ax.set_xlabel("Spectral type")
-        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}", pad=3)
+        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}"
+                     + ("" if av_fija else f", $A_V$ = {r['tipo']['av']:.1f} mag"), pad=3)
         # solo las bibliotecas: los marcadores huecos y la línea de Δχ² = 1 los explica el pie
         ax.legend(loc="upper left", handlelength=1.4, fontsize=6.5, labelspacing=0.25, borderaxespad=0.3)
     axes[0].set_ylabel(etiqueta_y)
@@ -1885,6 +1888,13 @@ def companion_type_nir(objetos, out: Path):
 def companion_type_combined(objetos, out: Path):
     """La Fig. 5 con MUSE y los espectros J/H/K publicados juntos."""
     _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)")
+
+
+def companion_type_joint(objetos, out: Path):
+    """La Fig. 5 del paper desde el 2026-11-11 (pedido del autor: el ajuste conjunto en todo): MUSE y los espectros
+    J/H/K juntos, como `companion_type_combined`, pero con A_V LIBRE (una sola para todos los espectros)."""
+    _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)",
+                               av_fija=False)
 
 
 # --------------------------------------------------------------------------
@@ -2056,6 +2066,7 @@ FIGURAS = {
     "nir_spectra": nir_spectra,
     "companion_type_nir": companion_type_nir,
     "companion_type_combined": companion_type_combined,
+    "companion_type_joint": companion_type_joint,
     "teff_corner": teff_corner,
     "teff_corner_data": teff_corner_data,
     "teff_corner_data_ames_cond": teff_corner_data_ames_cond,
