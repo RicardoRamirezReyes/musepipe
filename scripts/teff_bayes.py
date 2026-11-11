@@ -230,6 +230,11 @@ REJILLAS = {"btsettl": dict(dir=Path("/mnt/2TB/IR_Data/btsettl_cifist/npz"), tef
                             logg=(2.5, 0.5, 6), nombre="BT-Settl CIFIST2011"),
             "drift": dict(dir=Path("/mnt/2TB/IR_Data/drift_phoenix/npz"), teff=(2000.0, 100.0, 11),
                           logg=(3.0, 0.5, 7), nombre="DRIFT-PHOENIX")}
+#: BT-Settl de 3300 a 4500 K (pedido del autor 2026-11-11: ajustar las estrellas primarias para validar el
+#: procedimiento contra la literatura). Los mismos VOTables de SVO, en `npz_caliente/`; log g 3.5–5.0. Va con
+#: `--estrella`; para un compañero no sirve (queda fuera de su rango).
+REJILLAS["btsettl_caliente"] = dict(dir=Path("/mnt/2TB/IR_Data/btsettl_cifist/npz_caliente"), teff=(3300.0, 100.0, 13),
+                                    logg=(3.5, 0.5, 4), nombre="BT-Settl CIFIST2011 (3300–4500 K)")
 #: más rejillas (pedido del autor 2026-10-16, reunión con Claudio: «probar con más modelos»). Las tres de SVO son
 #: PHOENIX con otro trato del polvo: AMES-Dusty (en equilibrio, sin sedimentar), AMES-Cond (sin opacidad de polvo)
 #: y BT-Dusty, que a [M/H] = 0 solo tiene log g < 4.5 desde 2600 K (sirve para 12 b, no para 42B b). Sonora
@@ -468,12 +473,15 @@ INTERVALOS_MUSE = {"extremos": ((6300.0, 6900.0), (9000.0, 9350.0)), "azul": ((6
 VARIANTES_JSON = {"mascara_muse": "paper", "ventana_lineas_kms": None, "ventana_halpha_kms": None,
                   "rk_fijo": None, "td_rango": None, "quita_muse": None, "inyecta_polvo": None, "muse_nativo": False,
                   "ens_vr": None, "ruido_de": None, "anclas_ir": None, "quita_ir": None, "pendiente_ir": None,
-                  "cov_banda": False}
+                  "cov_banda": False, "solo_pares": False, "polvo_en_muse": False, "estrella": False}
 #: `--cov-banda` (2026-11-02): el rango (Å) del prior log-uniforme de la longitud de correlación ℓ_b del error del
 #: modelo. Abajo, 1 Å deja la covarianza casi diagonal (los píxeles están a ≥ 15 Å); arriba, 1000 Å es menos que la
 #: anchura de cada banda, para que el proceso no sea solo un factor de escala más (que se comería el anclaje a la
 #: fotometría).
 LCORR_A = (1.0, 1000.0)
+#: `--estrella` (2026-11-11): el rango (R_Jup) del prior log-uniforme del radio de la estrella primaria (0.5–6 R_sol;
+#: el de un compañero es 0.5–6 R_Jup).
+R_ESTRELLA_RJ = (4.87, 58.4)
 #: `--anclas-ir` (2026-10-30): las bandas del IR cuya escala va anclada a la fotometría, N(1, `SIGMA_IR`); las demás,
 #: libres. Sin la opción, las que declara el objeto (`ir_spectra.colour_excess.bands`).
 ANCLAS_IR = {"ninguna": (), "K": ("K",), "JHK": ("J", "H", "K")}
@@ -543,6 +551,19 @@ def _empareja(s):
             "bueno": s["bueno"][i] & s["bueno"][j]}
 
 
+def _solo_pares(s):
+    """El segmento con los píxeles que `_empareja` juntaría de a dos, SIN juntarlos (`--solo-pares`, 2026-11-11): los
+    de cada par contiguo con sus dos píxeles buenos; los demás salen. Es la cobertura del ajuste a R = 250 con el
+    muestreo de R = 500, para separar lo que hace la cobertura de lo que hace el promedio."""
+    i = np.arange(0, s["w"].size - 1, 2)
+    i = i[np.abs(s["hi"][i] - s["lo"][i + 1]) <= 0.05 * (s["hi"][i] - s["lo"][i])]
+    i = i[s["bueno"][i] & s["bueno"][i + 1]]
+    en_par = np.zeros(s["w"].size, bool)
+    en_par[i] = True
+    en_par[i + 1] = True
+    return {**s, "bueno": s["bueno"] & en_par}
+
+
 def _bases_nativas(pls, segs):
     """Modelos que ya están a la resolución del análisis (SPHINX, λ/Δλ = 250 por punto): sin degradar,
     interpolados en el centro de cada píxel; NaN fuera de su cobertura."""
@@ -559,7 +580,7 @@ def _bases_nativas(pls, segs):
 
 
 def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, ventana_halpha=None, quita_muse=None,
-               muse_nativo=False):
+               muse_nativo=False, solo_pares=False, estrella=False):
     """Los datos de `_prepara`, sin los modelos: `tipo_ir_plantillas.preparar` y los segmentos en cgs, con
     `quita_muse` y `r250` ya aplicados (los argumentos, los de `_prepara`). `--ruido-de` lee así la S/N de otro
     compañero sin cargar la rejilla."""
@@ -572,17 +593,19 @@ def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, vent
     mm = MASCARAS_MUSE[mascara_muse]
     p = tp.preparar(slug, "combinado", av_fija=True, bibliotecas=("manara",), h2o_muse=mm["h2o"],
                     quita_o2_muse=mm["quita_o2"], ventana_kms=ventana_lineas, ventana_ha_kms=ventana_halpha,
-                    muse_nativo=muse_nativo)
+                    muse_nativo=muse_nativo, **({"estrella": True} if estrella else {}))
     segs = aj.segmentos_cgs(slug, p)
     if quita_muse is not None:
         segs = [quita_intervalos(s, INTERVALOS_MUSE[quita_muse]) if s["brazo"] == "vis" else s for s in segs]
     if r250:
         segs = [_empareja(s) for s in segs]
+    elif solo_pares:
+        segs = [_solo_pares(s) for s in segs]
     return p, segs
 
 
 def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None,
-             ventana_halpha=None, quita_muse=None, muse_nativo=False):
+             ventana_halpha=None, quita_muse=None, muse_nativo=False, solo_pares=False, estrella=False):
     """Como `ajuste_conjunto.preparar(..., btsettl=DIR)` pero con los rangos de la rejilla elegida (aquel fija
     2000–3200 K y log g 2.5–4.5): segmentos en cgs, modelos base por segmento y `Conjunto` (píxeles comunes).
 
@@ -601,12 +624,15 @@ def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ve
     (`quita_intervalos`), antes de agrupar a R = 250.
     `muse_nativo`: el espectro MUSE canal a canal (`tipo_ir_plantillas.segmento_muse(..., nativo=True)`) y su modelo
     convolucionado con la LSF de MUSE del run (`h01_lsf_fwhm_A`, la de G3; `modelos_base_muse_nativo`); el IR, a
-    R = 500. Las combinaciones sin sentido las rechaza antes `valida_muse_nativo`."""
+    R = 500. Las combinaciones sin sentido las rechaza antes `valida_muse_nativo`.
+    `solo_pares`: a R = 500, solo los píxeles que R = 250 juntaría de a dos (`_solo_pares`). `estrella`: el segmento
+    de MUSE es el de la estrella primaria (`tipo_ir_plantillas.segmento_muse(..., estrella=True)`)."""
     from scripts import ajuste_conjunto as aj
     from scripts import tipo_ir_plantillas as tp
     if degrada not in DEGRADA:
         raise ValueError(f"degrada={degrada!r}: debe ser uno de {DEGRADA}")
-    p, segs = _segmentos(slug, r250, mascara_muse, ventana_lineas, ventana_halpha, quita_muse, muse_nativo)
+    p, segs = _segmentos(slug, r250, mascara_muse, ventana_lineas, ventana_halpha, quita_muse, muse_nativo,
+                         solo_pares=solo_pares, estrella=estrella)
     t0, dt, nt = R["teff"]
     g0, dg, ng = R["logg"]
     p["pls"] = aj.modelos_btsettl(R["dir"], teff=(t0, t0 + (nt - 1) * dt), logg=(g0, g0 + (ng - 1) * dg),
@@ -691,6 +717,19 @@ def valida_pendiente_ir(pendiente_ir, datos="todo"):
         raise ValueError(f"pendiente_ir={pendiente_ir!r}: el ancho del prior tiene que ser finito y positivo")
     if datos == "muse":
         raise ValueError("con datos='muse' no hay segmentos IR que inclinar")
+
+
+def valida_lote_20261111(solo_pares=False, polvo_en_muse=False, estrella=False, datos="todo", r250=False,
+                         muse_nativo=False, rk_fijo=None, plantilla=None, inyecta_bt=None):
+    """Rechaza, antes de leer nada, las combinaciones sin sentido de las tres opciones del 2026-11-11: `solo_pares`
+    es del muestreo de R = 500 (ni a R = 250 ni con MUSE nativo); `polvo_en_muse` pide los dos brazos y r_K (libre o
+    fija distinta de cero); `estrella` ajusta solo el espectro MUSE de la primaria, sin datos de prueba."""
+    if solo_pares and (r250 or muse_nativo):
+        raise ValueError("solo_pares es la cobertura de R = 250 con el muestreo de R = 500: no va con r250 ni muse_nativo")
+    if polvo_en_muse and (datos != "todo" or (rk_fijo is not None and rk_fijo == 0)):
+        raise ValueError("polvo_en_muse pone el exceso de polvo también en MUSE: pide datos='todo' y r_K distinta de cero")
+    if estrella and (datos != "muse" or plantilla or inyecta_bt):
+        raise ValueError("estrella ajusta el espectro MUSE de la primaria: pide datos='muse' y no lleva datos de prueba")
 
 
 def valida_banda_una_vez(banda_una_vez, datos="todo"):
@@ -867,14 +906,23 @@ class Modelo:
     pendiente_ir = None
     banda_una_vez = False
     cov_banda = False
+    solo_pares = False
+    polvo_en_muse = False
+    estrella = False
 
     def __init__(self, slug, modo="libre", av="primaria", tracks="ATMO2020", inyecta_bt=None, plantilla=None,
                  av_inyectada=None, semilla=0, av_fija=None, rejilla="btsettl", dir_rejilla=None, datos="todo",
                  r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None, ventana_halpha=None,
                  rk_fijo=None, td_rango=None, quita_muse=None, inyecta_polvo=None, muse_nativo=False, ens_vr=None,
                  ruido_de=None, anclas_ir=None, quita_ir=None, pendiente_ir=None, banda_una_vez=False,
-                 cov_banda=False):
-        """`rk_fijo`, `td_rango`, `quita_muse` e `inyecta_polvo` (pruebas del disco y del D.5, 2026-10-29) no cambian
+                 cov_banda=False, solo_pares=False, polvo_en_muse=False, estrella=False):
+        """`solo_pares`, `polvo_en_muse` y `estrella` (2026-11-11; False = lo de siempre). `solo_pares`: a R = 500,
+        solo los píxeles que el ajuste a R = 250 junta de a dos (`_solo_pares`). `polvo_en_muse`: el exceso de polvo
+        r_K · F(2.2 µm) · B_λ(T_d)/B_2.2(T_d) entra también en el espectro MUSE (en las cadenas del paper, solo en el
+        IR). `estrella`: el dato de MUSE es el espectro de la estrella primaria y el radio lleva otro prior
+        (`R_ESTRELLA_RJ`); pide `datos="muse"` y una rejilla que cubra su temperatura (`btsettl_caliente`).
+
+        `rk_fijo`, `td_rango`, `quita_muse` e `inyecta_polvo` (pruebas del disco y del D.5, 2026-10-29) no cambian
         nada si se dejan en None: `rk_fijo` fija r_K (r_K = 0 es el modelo sin disco); `td_rango` = (T_min, T_max)
         deja libre la T del polvo (uniforme) en vez de `T_D`; `quita_muse` quita del espectro MUSE los bins de
         `INTERVALOS_MUSE[quita_muse]`; `inyecta_polvo` = (r_K, T_d) suma un exceso de polvo al modelo de
@@ -909,6 +957,9 @@ class Modelo:
         valida_pendiente_ir(pendiente_ir, datos)
         valida_banda_una_vez(banda_una_vez, datos)
         valida_cov_banda(cov_banda, muse_nativo, _r250(rejilla, r250), banda_una_vez)
+        valida_lote_20261111(solo_pares, polvo_en_muse, estrella, datos, _r250(rejilla, r250), muse_nativo, rk_fijo,
+                             plantilla, inyecta_bt)
+        self.solo_pares, self.polvo_en_muse, self.estrella = bool(solo_pares), bool(polvo_en_muse), bool(estrella)
         self.pendiente_ir = None if pendiente_ir is None else float(pendiente_ir)
         self.banda_una_vez = bool(banda_una_vez)
         self.cov_banda = bool(cov_banda)
@@ -936,7 +987,7 @@ class Modelo:
         self.ventana_lineas, self.ventana_halpha = ventana_lineas, ventana_halpha
         p, conj = _prepara(slug, R, r250=self.r_analisis == 250, degrada=degrada, mascara_muse=mascara_muse,
                            ventana_lineas=ventana_lineas, ventana_halpha=ventana_halpha, quita_muse=quita_muse,
-                           muse_nativo=self.muse_nativo)
+                           muse_nativo=self.muse_nativo, solo_pares=self.solo_pares, estrella=self.estrella)
         self.run = p["run"]
         cfg = load_run_config(self.run, project_root=ROOT).config
         self.cfg = cfg
@@ -1005,7 +1056,8 @@ class Modelo:
             self.segs.append(dict(
                 nombre=s["nombre"], banda=banda, w=w, d=f[c], e2=e[c] ** 2, lg=lg,
                 a=np.asarray(CCMExtinction(3.1, citation="CCM89").a_lambda_over_av(w), float),
-                bb=(_planck(w, T_D) / _planck(LAM_K, T_D)) if s["brazo"] == "nir" else np.zeros(w.size),
+                bb=((_planck(w, T_D) / _planck(LAM_K, T_D)) if (s["brazo"] == "nir" or self.polvo_en_muse)
+                    else np.zeros(w.size)),
                 sigma=sigmas[k]))
             if self.pendiente_ir is not None and s["brazo"] == "nir":
                 # la abscisa de la inclinación: en 0.1 µm desde el centro de los píxeles del segmento
@@ -1147,7 +1199,8 @@ class Modelo:
         if self.modo == "libre":
             add("teff", lambda u: self.T0 + u * (self.nT - 1) * self.dT)
             add("logg", lambda u: self.G0 + u * (self.nG - 1) * self.dG)
-            add("r_rj", lambda u: 10 ** (math.log10(0.5) + u * (math.log10(6.0) - math.log10(0.5))))
+            r0, r1 = R_ESTRELLA_RJ if self.estrella else (0.5, 6.0)
+            add("r_rj", lambda u: 10 ** (math.log10(r0) + u * (math.log10(r1) - math.log10(r0))))
         else:
             mu, sg = math.log10(self.edad0), self.edad_sig_ln / math.log(10)
             add("log_edad_myr", _ppf_normal_rapido(mu, sg))
@@ -1250,7 +1303,8 @@ class Modelo:
                 L = s["lg"]
                 F = 10 ** (c00 * L[i, j] + c10 * L[i + 1, j] + c01 * L[i, j + 1] + c11 * L[i + 1, j + 1])
             # el cuerpo negro del polvo: precalculado a `T_D` (el camino de las cadenas del paper) o a la T libre
-            bb = s["bb"] if td is None or s["banda"] == "vis" else _planck(s["w"], td) / _planck(LAM_K, td)
+            bb = (s["bb"] if td is None or (s["banda"] == "vis" and not self.polvo_en_muse)
+                  else _planck(s["w"], td) / _planck(LAM_K, td))
             m = th[P[f"s_{s['nombre']}"]] * om * (F + rk * fref * bb) * 10 ** (-0.4 * s["a"] * av)
             if "xp" in s:   # `pendiente_ir`: la inclinación del segmento
                 m = m * (1.0 + th[P[f"p_{s['nombre']}"]] * s["xp"])
@@ -1363,7 +1417,9 @@ def etiqueta_de(a):
     detrás de él. `ruido-<SLUG>` (`--ruido-de`) va detrás de los datos de prueba (`pl-…` / `bt-…`), y `anclas-<BANDAS>`
     (`--anclas-ir`) detrás de él, y `quitair-<SEGS>` (`--quita-ir`, en orden alfabético) detrás, y `pendir<ANCHO>`
     (`--pendiente-ir`) detrás, y `bandaunavez` (`--banda-una-vez`) detrás, y `covbanda` (`--cov-banda`) detrás. Las
-    opciones se leen con `getattr`, así que vale un `Namespace` sin las nuevas."""
+    del 2026-11-11: `estrella` (`--estrella`) detrás de `solomuse`, `solopares` (`--solo-pares`) donde iría `r250`, y
+    `polvomuse` (`--polvo-en-muse`) justo antes de la semilla. Las opciones se leen con `getattr`, así que vale un
+    `Namespace` sin las nuevas."""
     degrada = getattr(a, "degrada", "cuadratura")
     mascara = getattr(a, "mascara_muse", "paper")
     vl, vh = getattr(a, "ventana_lineas", None), getattr(a, "ventana_halpha", None)
@@ -1376,6 +1432,7 @@ def etiqueta_de(a):
     pend = getattr(a, "pendiente_ir", None)
     una = getattr(a, "banda_una_vez", False)
     cov = getattr(a, "cov_banda", False)
+    pares, pmuse, estrella = (getattr(a, k, False) for k in ("solo_pares", "polvo_en_muse", "estrella"))
     return a.etiqueta or "_".join(x for x in (a.slug, a.rejilla if a.rejilla != "btsettl" else None, a.modo, a.tracks if a.modo != "libre" else None, f"av{a.av}",
                                               f"pl-{a.plantilla}" if a.plantilla else None,
                                               f"avfija{a.av_fija:g}" if a.av_fija is not None else None,
@@ -1387,7 +1444,9 @@ def etiqueta_de(a):
                                               "bandaunavez" if una else None,
                                               "covbanda" if cov else None,
                                               f"solo{a.datos}" if a.datos != "todo" else None,
+                                              "estrella" if estrella else None,
                                               "r250" if _r250(a.rejilla, a.r250) else None,
+                                              "solopares" if pares else None,
                                               "ingenua" if (degrada == "ingenua" and REJILLAS[a.rejilla].get("nu_bin_cm"))
                                               else None,
                                               "muse-nativo" if nativo else None,
@@ -1399,6 +1458,7 @@ def etiqueta_de(a):
                                               f"td{td[0]:g}-{td[1]:g}" if td else None,
                                               f"quita-{quita}" if quita else None,
                                               "polvo-" + "-".join(f"{v:g}" for v in polvo) if polvo else None,
+                                              "polvomuse" if pmuse else None,
                                               f"s{a.semilla}") if x)
 
 
@@ -1456,6 +1516,7 @@ def ajusta(a):
     pend = getattr(a, "pendiente_ir", None)
     una = bool(getattr(a, "banda_una_vez", False))
     cov = bool(getattr(a, "cov_banda", False))
+    pares, pmuse, estrella = (bool(getattr(a, k, False)) for k in ("solo_pares", "polvo_en_muse", "estrella"))
     et = etiqueta_de(a)
     # nunca sobre una corrida que ya está (una cadena tarda horas y otra con la misma etiqueta la taparía): se
     # comprueba antes de correr; para repetirla, se mueve o se borra aparte, o se usa otra --salida
@@ -1482,7 +1543,10 @@ def ajusta(a):
                      **({"quita_ir": quita_ir} if quita_ir else {}),
                      **({"pendiente_ir": pend} if pend is not None else {}),
                      **({"banda_una_vez": True} if una else {}),
-                     **({"cov_banda": True} if cov else {}))
+                     **({"cov_banda": True} if cov else {}),
+                     **({"solo_pares": True} if pares else {}),
+                     **({"polvo_en_muse": True} if pmuse else {}),
+                     **({"estrella": True} if estrella else {}))
         r = corre(mod, a.nlive, a.semilla)
         eq, der = r["muestras"], r["derivadas"]
         post = {k: percentiles(eq[:, i]) for i, k in enumerate(mod.nombres)}
@@ -1508,6 +1572,10 @@ def ajusta(a):
                    **({"ens_vr": list(ens_vr)} if ens_vr is not None else {}),
                    # de qué compañero es el ruido de los datos de prueba, si no del mismo (en `VARIANTES_JSON`)
                    **({"ruido_de": ruido} if ruido else {}),
+                   # las tres opciones del 2026-11-11, solo si se piden (en `VARIANTES_JSON`)
+                   **({"solo_pares": True} if pares else {}),
+                   **({"polvo_en_muse": True} if pmuse else {}),
+                   **({"estrella": True} if estrella else {}),
                    # en qué bandas del IR va anclada la escala, si no en las que declara el objeto (en `VARIANTES_JSON`)
                    **({"anclas_ir": anclas} if anclas else {}),
                    # los segmentos del IR que salen de la verosimilitud, en orden alfabético (en `VARIANTES_JSON`)
@@ -1989,7 +2057,9 @@ def modelo_de_cadena(d, dir_rejilla=None):
                  quita_muse=d.get("quita_muse"), muse_nativo=bool(d.get("muse_nativo", False)),
                  ens_vr=tuple(d["ens_vr"]) if d.get("ens_vr") else None, ruido_de=d.get("ruido_de"),
                  anclas_ir=d.get("anclas_ir"), quita_ir=d.get("quita_ir"), pendiente_ir=d.get("pendiente_ir"),
-                 banda_una_vez=bool(d.get("banda_una_vez", False)), cov_banda=bool(d.get("cov_banda", False)))
+                 banda_una_vez=bool(d.get("banda_una_vez", False)), cov_banda=bool(d.get("cov_banda", False)),
+                 solo_pares=bool(d.get("solo_pares", False)), polvo_en_muse=bool(d.get("polvo_en_muse", False)),
+                 estrella=bool(d.get("estrella", False)))
     return mod, np.array([d["mejor"][k] for k in mod.nombres])
 
 
@@ -2127,6 +2197,16 @@ def main(argv=None):
                     help="el error del modelo como proceso gaussiano por banda (Matérn 3/2, amplitud f_b, longitud "
                          "de correlación ℓ_b libre en LCORR_A), sobre todos los espectros de la banda; el ruido de "
                          "MUSE con su correlación entre bins con los datos reales; la etiqueta lleva `covbanda`")
+    aa.add_argument("--solo-pares", action="store_true",
+                    help="a R = 500, solo los píxeles que el ajuste a R = 250 junta de a dos, sin juntarlos (la "
+                         "cobertura de R = 250 con el muestreo de R = 500); la etiqueta lleva `solopares`")
+    aa.add_argument("--polvo-en-muse", action="store_true",
+                    help="el exceso de polvo (r_K, T_d) entra también en el espectro MUSE, no solo en el IR; la "
+                         "etiqueta lleva `polvomuse`")
+    aa.add_argument("--estrella", action="store_true",
+                    help="ajusta el espectro MUSE de la estrella primaria (el de D2) en vez del del compañero; pide "
+                         "--datos muse y una rejilla que cubra su temperatura (btsettl_caliente); la etiqueta lleva "
+                         "`estrella`")
     aa.add_argument("--etiqueta", default=None)
     aa.add_argument("--salida", type=Path, required=True)
     ar = sub.add_parser("resume", help="tablas y margen cromosférico de uno o varios directorios de `ajusta`",
