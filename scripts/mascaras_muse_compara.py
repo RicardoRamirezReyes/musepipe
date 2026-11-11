@@ -14,12 +14,17 @@ mediana de T_eff, log g y A_V (`posterior`), el de la mediana del margen Δ sobr
 usa otros datos.
 
 Por variante y objeto: el número de ajustes, los bins, el máximo |cambio| de cada cantidad (el de A_V solo en los
-ajustes con el prior, porque con A_V fija no cambia) con la cadena que lo da, y la mediana de |ΔT_eff|. Aparte: los
+ajustes con el prior, porque con A_V fija no cambia) con la cadena que lo da, el rango con signo de esos cambios (el
+menor y el mayor) y la mediana de |ΔT_eff|. Aparte: los
 cambios de signo de Δ, el rango de Δ con el prior, en cuántos ajustes sube el χ²_ν de MUSE y el semiancho 16–84 %
 de T_eff de las cadenas de referencia usadas.
 
 Con `--tex`, compara la Tabla D.2 del paper (`tab:masks`) fila a fila con lo calculado, al redondeo impreso (K a
-entero, el resto a dos decimales); sale con 1 si no coincide. Las filas del paper van en el orden de `ORDEN`.
+entero, el resto a dos decimales); sale con 1 si no coincide. Las filas del paper van en el orden de `ORDEN`. La tabla
+puede tener dos formas, y la comparación reconoce cuál es: la del 2026-10-29 (una fila por variante con los dos
+objetos y el máximo |cambio| de cada cantidad) y la del 2026-11-11 (un bloque por objeto, separados por `\\hline`, y
+en cada celda el rango con signo, «menor to mayor», o un solo número si los dos extremos se imprimen igual). El
+informe trae las filas de la segunda forma ya escritas en LaTeX.
 
 Uso (las cadenas del paper y las de las variantes, en las carpetas de la máquina del autor):
 
@@ -151,7 +156,8 @@ def calcula(referencias, variantes, entradas):
                     continue
                 i = int(np.argmax([abs(p["cambio"][q]) for p in cand]))
                 r[q] = dict(max_abs=abs(cand[i]["cambio"][q]), valor=cand[i]["cambio"][q],
-                            cadena=cand[i]["cadena"]["etiqueta"])
+                            cadena=cand[i]["cadena"]["etiqueta"], min=min(p["cambio"][q] for p in cand),
+                            max=max(p["cambio"][q] for p in cand))
             r["chi2_sube"] = sum(p["cadena"]["chi2nu_muse"] > p["referencia"]["chi2nu_muse"] for p in ps)
             resumen.setdefault(v, {})[s] = r
     signo = [dict(variante=p["variante"], cadena=p["cadena"]["etiqueta"], referencia=p["referencia"]["margen"],
@@ -170,7 +176,8 @@ def calcula(referencias, variantes, entradas):
 
 def filas_tabla(res, slugs):
     """Las filas de la Tabla D.2 en el orden de `ORDEN`: [bins..., ajustes..., (cambios de cada objeto)...]
-    redondeados como en el paper. Una variante sin cadenas da None."""
+    redondeados como en el paper. Una variante sin cadenas da None. `cambios` es el máximo |cambio| de cada cantidad y
+    `rangos`, en el mismo orden, su [menor, mayor] con signo (None si no hay ajustes con esa cantidad)."""
     out = []
     for v in ORDEN:
         r = res["resumen"].get(nombre_variante(v))
@@ -178,10 +185,12 @@ def filas_tabla(res, slugs):
             out.append(None)
             continue
         bins = [r[s]["bins"][0] for s in slugs]
-        fila = dict(bins=bins if len(set(bins)) > 1 else bins[:1], ajustes=[r[s]["n"] for s in slugs], cambios=[])
+        fila = dict(bins=bins if len(set(bins)) > 1 else bins[:1], ajustes=[r[s]["n"] for s in slugs], cambios=[],
+                    rangos=[])
         for s in slugs:
             for q, (_, nd) in CANTIDADES.items():
                 fila["cambios"].append(round(r[s][q]["max_abs"], nd) if r[s][q] else None)
+                fila["rangos"].append([round(r[s][q]["min"], nd), round(r[s][q]["max"], nd)] if r[s][q] else None)
         out.append(fila)
     return out
 
@@ -190,26 +199,99 @@ def _numeros(celda):
     return [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", celda.replace("\\pm", " "))]
 
 
+def _celdas(linea):
+    return [c.strip() for c in linea.rstrip("\\ \n").split("&")]
+
+
+def _num_tex(x, nd):
+    """Un extremo de un rango como se imprime: con signo, y el cero sin él."""
+    t = f"{x:+.{nd}f}"
+    return f"{abs(x):.{nd}f}" if float(t) == 0 else t
+
+
+def rango_tex(par, nd):
+    """La celda de un rango [menor, mayor] en LaTeX; un solo número si los dos extremos se imprimen igual."""
+    if par is None:
+        return "--"
+    a, b = (_num_tex(x, nd) for x in par)
+    return f"\\({a}\\)" if a == b else f"\\({a}\\) to \\({b}\\)"
+
+
+def filas_tex(filas, slugs, nombres=None):
+    """Las filas de datos de la Tabla D.2 en su forma de bloques (uno por objeto, en el orden de `slugs`), con el
+    rango con signo de cada cantidad. `nombres`: el texto de la primera celda de cada fila (por defecto, la variante)."""
+    nombres = nombres or [nombre_variante(v) for v in ORDEN]
+    nd = [d for _, d in CANTIDADES.values()]
+    out = []
+    for b, s in enumerate(slugs):
+        bloque = []
+        for nombre, f in zip(nombres, filas):
+            if f is None:
+                continue
+            bins = f["bins"][b] if len(f["bins"]) > 1 else f["bins"][0]
+            celdas = [nombre, f"\\({bins}\\)", f"\\({f['ajustes'][b]}\\)"]
+            celdas += [rango_tex(r, d) for r, d in zip(f["rangos"][len(nd) * b:len(nd) * (b + 1)], nd)]
+            bloque.append(" & ".join(celdas) + " \\\\")
+        out.append((s, bloque))
+    return out
+
+
+def _coincide_rango(celda, par):
+    n = [round(x, 2) for x in _numeros(celda)]
+    if par is None:
+        return not n
+    e = [round(x, 2) for x in par]
+    return n == e or (len(n) == 1 and e[0] == e[1] == n[0])
+
+
 def compara_tex(tex, filas):
-    """Compara las filas de datos de `tab:masks` con `filas` (de `filas_tabla`). Devuelve la lista de diferencias."""
+    """Compara las filas de datos de `tab:masks` con `filas` (de `filas_tabla`). Devuelve la lista de diferencias.
+
+    Reconoce las dos formas de la tabla. Por la disposición: un solo bloque de filas (los objetos en columnas) o un
+    bloque por objeto, separados por `\\hline`. Por el contenido: si alguna celda de cambios trae dos números, toda la
+    tabla da rangos con signo (`rangos`); si no, el máximo |cambio| (`cambios`)."""
     i = tex.find("\\label{tab:masks}")
     if i < 0:
         return ["no hay \\label{tab:masks} en el tex"]
     partes = tex[i:tex.find("\\end{tabular}", i)].split("\\hline")
-    # las filas de datos van entre las dos últimas \hline (la cabecera, entre \hline\hline y la siguiente)
-    datos = [l for l in partes[-2].splitlines() if "&" in l] if len(partes) >= 4 else []
-    if len(datos) != len(filas):
-        return [f"la tabla del tex tiene {len(datos)} filas y aquí {len(filas)}"]
+    # las filas de datos van tras la cabecera (entre \hline\hline y la siguiente \hline), en uno o más bloques
+    bloques = [[l for l in p.splitlines() if "&" in l] for p in partes[3:-1]] if len(partes) >= 4 else []
+    bloques = [b for b in bloques if b] or [[]]
+    n_obj = next((len(f["ajustes"]) for f in filas if f is not None), 1)
+    if len(bloques) not in (1, n_obj):
+        return [f"la tabla del tex tiene {len(bloques)} bloques de filas y aquí hay {n_obj} objetos"]
+    for datos in bloques:
+        if len(datos) != len(filas):
+            return [f"la tabla del tex tiene {len(datos)} filas y aquí {len(filas)}"]
+    por_bloques = len(bloques) > 1
+    con_rango = any(len(_numeros(c)) == 2 for datos in bloques for l in datos for c in _celdas(l)[3:])
+    nq = len(CANTIDADES)
     dif = []
-    for k, (linea, f) in enumerate(zip(datos, filas)):
-        if f is None:
-            dif.append(f"fila {k + 1}: faltan cadenas de {nombre_variante(ORDEN[k])}")
-            continue
-        celdas = [c.strip() for c in linea.rstrip("\\ \n").split("&")]
-        esperado = [f["bins"], f["ajustes"]] + [[x] for x in f["cambios"]]
-        for j, (c, e) in enumerate(zip(celdas[1:], esperado)):
-            if [round(x, 2) for x in _numeros(c)] != [round(x, 2) for x in e]:
-                dif.append(f"fila {k + 1} ({nombre_variante(ORDEN[k])}), columna {j + 2}: tex {c!r}, calculado {e}")
+    for b, datos in enumerate(bloques):
+        donde = f"bloque {b + 1}, " if por_bloques else ""
+        for k, (linea, f) in enumerate(zip(datos, filas)):
+            if f is None:
+                dif.append(f"{donde}fila {k + 1}: faltan cadenas de {nombre_variante(ORDEN[k])}")
+                continue
+            celdas = _celdas(linea)
+            if por_bloques:
+                bins = [f["bins"][b]] if len(f["bins"]) > 1 else f["bins"]
+                ajustes, sel = [f["ajustes"][b]], slice(nq * b, nq * (b + 1))
+            else:
+                bins, ajustes, sel = f["bins"], f["ajustes"], slice(None)
+            cambios = f["rangos"][sel] if con_rango else [[x] for x in f["cambios"][sel]]
+            esperado = [bins, ajustes] + cambios
+            if con_rango and len(celdas[1:]) != len(esperado):
+                dif.append(f"{donde}fila {k + 1} ({nombre_variante(ORDEN[k])}): {len(celdas[1:])} celdas en el tex y "
+                           f"{len(esperado)} calculadas")
+            for j, (c, e) in enumerate(zip(celdas[1:], esperado)):
+                if con_rango and j >= 2:
+                    igual = _coincide_rango(c, e)
+                else:
+                    igual = [round(x, 2) for x in _numeros(c)] == [round(x, 2) for x in e]
+                if not igual:
+                    dif.append(f"{donde}fila {k + 1} ({nombre_variante(ORDEN[k])}), columna {j + 2}: tex {c!r}, "
+                               f"calculado {e}")
     return dif
 
 
@@ -224,12 +306,26 @@ def informe_md(res, filas, slugs, dif_tex=None):
             continue
         L.append(f"| {nombre_variante(v)} | {', '.join(map(str, f['bins']))} | {', '.join(map(str, f['ajustes']))} | "
                  + " | ".join("—" if x is None else f"{x:g}" for x in f["cambios"]) + " |")
+    L += ["", "## Tabla D.2 con el rango con signo (menor, mayor) de cada cantidad", "",
+          "| variante | objeto | bins | ajustes | " + " | ".join(CANTIDADES) + " |", "|---" * (4 + len(CANTIDADES)) + "|"]
+    nd = [d for _, d in CANTIDADES.values()]
+    for v, f in zip(ORDEN, filas):
+        for b, s in enumerate(slugs if f else []):
+            r = f["rangos"][len(nd) * b:len(nd) * (b + 1)]
+            L.append(f"| {nombre_variante(v)} | {s} | {f['bins'][b] if len(f['bins']) > 1 else f['bins'][0]} | "
+                     f"{f['ajustes'][b]} | " + " | ".join(
+                         "—" if x is None else f"{_num_tex(x[0], d)} a {_num_tex(x[1], d)}" for x, d in zip(r, nd)) + " |")
+    L += ["", "Las mismas filas en LaTeX, un bloque por objeto:", "", "```"]
+    for s, bloque in filas_tex(filas, slugs):
+        L += [f"% {s}"] + bloque
+    L += ["```"]
     L += ["", "## Cadenas que dan cada máximo", ""]
     for v, objs in res["resumen"].items():
         for s, r in objs.items():
             L.append(f"- {v}, {s}: n = {r['n']}, bins {r['bins']}, mediana |ΔT| {r['mediana_abs_dT']:.1f} K, χ²_ν de "
                      f"MUSE sube en {r['chi2_sube']} de {r['n']}; " + "; ".join(
-                         f"{q} {r[q]['valor']:+.4f} ({r[q]['cadena']})" for q in CANTIDADES if r[q]))
+                         f"{q} {r[q]['valor']:+.4f} ({r[q]['cadena']}; de {r[q]['min']:+.4f} a {r[q]['max']:+.4f})"
+                         for q in CANTIDADES if r[q]))
     L += ["", "## Pareja por pareja", "",
           "| variante | cadena | T_eff | log g | A_V | Δ | χ²_ν MUSE | bins |", "|---|---|---|---|---|---|---|---|"]
     for p in res["parejas"]:
