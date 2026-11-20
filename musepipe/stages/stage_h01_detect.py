@@ -55,6 +55,13 @@ TABLE_FIELDS = [
     "global_parametric_fap",
     "parametric_fap_ks_p",
     "parametric_fap_extrapolation_sd",
+    # el maximo del barrido SOLO con la plantilla de 1x LSF: para comparar los metodos a un mismo ancho. El
+    # `matched_flux` de arriba es el de la plantilla de z maxima, y mezclar anchos entre metodos inventaba la
+    # dispersion de 12.1 % de tab:lines (auditoria del 2026-11-18, T1; a un ancho, 2-5 %).
+    "flux_lsf1",
+    "sigma_lsf1",
+    "z_lsf1",
+    "peak_wave_lsf1_A",
 ]
 
 
@@ -368,6 +375,26 @@ def _scan_maximum(scan):
     }
 
 
+def _scan_maximum_at_factor(scan, factor):
+    """`{flux_lsf1, sigma_lsf1, z_lsf1, peak_wave_lsf1_A}`: el maximo de z del barrido a UN ancho de plantilla
+    (`None` si ese ancho no esta en el barrido). Las claves dicen 1x porque es el unico ancho que se publica."""
+    vacio = {"flux_lsf1": None, "sigma_lsf1": None, "z_lsf1": None, "peak_wave_lsf1_A": None}
+    factores = [float(v) for v in scan["width_factors"]]
+    cual = [i for i, v in enumerate(factores) if np.isclose(v, float(factor))]
+    if not cual:
+        return vacio
+    z = np.asarray(scan["z"], dtype=np.float64)[cual[0]]
+    if not np.any(np.isfinite(z)):
+        return vacio
+    j = int(np.nanargmax(z))
+    return {
+        "flux_lsf1": float(scan["flux"][cual[0]][j]),
+        "sigma_lsf1": float(scan["sigma"][cual[0]][j]),
+        "z_lsf1": float(z[j]),
+        "peak_wave_lsf1_A": float(scan["centers_A"][j]),
+    }
+
+
 def _line_moments(wave, residual, center_A, fwhm_A):
     wave = np.asarray(wave, dtype=np.float64)
     resid = np.asarray(residual, dtype=np.float64)
@@ -461,6 +488,7 @@ def analyze_halpha_method(
         "parametric_fap_ks_p": _finite_or_none(parametrica["ks_p"]),
         "parametric_fap_extrapolation_sd": _finite_or_none(parametrica["extrapolation_sd"]),
     }
+    row.update(_scan_maximum_at_factor(object_scan, 1.0))
     row["_parametric"] = parametrica
     return H01MethodResult(
         method=method,

@@ -26,7 +26,7 @@ from ..telluric_lines import AO_LASER_WINDOW_A, TELLURIC_BANDS, telluric_mask
 TABLE_FIELDS = [
     "name", "rest_A", "family", "kind", "status", "label",
     "continuum_density", "continuum_density_err",
-    "flux_direct", "flux_direct_err", "flux_fit", "flux_fit_err",
+    "flux_direct", "flux_direct_err", "flux_fit", "flux_fit_err", "flux_fit_sigma_emp",
     "ew_A", "ew_err_A", "centroid_A", "centroid_err_A",
     "fwhm_obs_A", "fwhm_intrinsic_A", "fwhm_intrinsic_err_A", "asymmetry",
     "rv_kms", "rv_err_kms", "z_score", "flux_upper_limit_5sigma",

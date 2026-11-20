@@ -68,6 +68,10 @@ class LineMeasurement:
     flux_direct_err: float = np.nan
     flux_fit: float = np.nan
     flux_fit_err: float = np.nan
+    #: MEDIDO: dispersion (ddof=1) del mismo ajuste gaussiano en los controles, con el centro y el ancho del
+    #: objeto fijos y su mismo continuo (auditoria del 2026-11-18, T1). `flux_fit` es el flujo adoptado de una
+    #: deteccion (decision del autor del 2026-11-20); `flux_fit_err` es solo el de la amplitud del ajuste.
+    flux_fit_sigma_emp: float = np.nan
     ew_A: float = np.nan
     ew_err_A: float = np.nan
     centroid_A: float = np.nan
@@ -485,6 +489,53 @@ def measure_line(wave_A, flux, flux_err, line_def, *, lsf_fwhm_A, vsys_kms=0.0,
     return m
 
 
+def _flux_fit_fixed(wave, resid, ferr, center_A, sigma_tot):
+    """Flujo de la gaussiana de centro y anchura total fijos que mejor ajusta `resid` (amplitud por minimos
+    cuadrados ponderados con `ferr`), con la normalizacion de `_fit_profile`: amp * sigma_tot * sqrt(2 pi)."""
+    good = np.isfinite(resid) & np.isfinite(ferr) & (ferr > 0)
+    if int(np.count_nonzero(good)) < 3:
+        return np.nan
+    prof = np.exp(-0.5 * ((wave[good] - float(center_A)) / float(sigma_tot)) ** 2)
+    wgt = 1.0 / ferr[good] ** 2
+    den = float(np.sum(prof * prof * wgt))
+    if not np.isfinite(den) or den <= 0:
+        return np.nan
+    amp = float(np.sum(resid[good] * prof * wgt) / den)
+    return float(amp * float(sigma_tot) * np.sqrt(2.0 * np.pi))
+
+
+def flux_fit_sigma_from_controls(wave_A, control_fluxes, flux_err, *, center_A, fwhm_intrinsic_A, lsf_fwhm_A,
+                                 windows, template=None, fit_mask=None, half_A=TEMPLATE_FIT_HALF_A,
+                                 line_center_A=None):
+    """Dispersion (ddof=1) del flujo del ajuste gaussiano en los controles, con centro y ancho fijos.
+
+    Cada control lleva el mismo camino que el objeto en `measure_line`: las mismas ventanas, el mismo continuo
+    (recta en las ventanas laterales, o plantilla x polinomio) y el mismo peso. `center_A` es el centro ajustado
+    del objeto; `line_center_A` el de la linea del catalogo (el del continuo); la anchura es la intrinseca del
+    objeto convolucionada con la LSF. `np.nan` con menos de 3 controles medibles.
+    """
+    wave = np.asarray(wave_A, dtype=np.float64)
+    controls = np.atleast_2d(np.asarray(control_fluxes, dtype=np.float64))
+    ferr = np.asarray(flux_err, dtype=np.float64)
+    line_mask, blue, red = windows
+    centro_continuo = float(center_A if line_center_A is None else line_center_A)
+    sig_int = fwhm_to_sigma(float(fwhm_intrinsic_A)) if np.isfinite(fwhm_intrinsic_A) else 0.0
+    sigma_tot = float(np.hypot(sig_int, fwhm_to_sigma(float(lsf_fwhm_A))))
+    vals = []
+    for ctrl in controls:
+        if not np.any(np.isfinite(ctrl)):
+            continue
+        if template is not None:
+            _c0, cont = _template_continuum(wave, ctrl, fit_mask, template, centro_continuo, half_A)
+        else:
+            _c0, cont, _slope = _linear_continuum(wave, ctrl, blue, red, centro_continuo)
+        resid = ctrl - cont
+        vals.append(_flux_fit_fixed(wave[line_mask], resid[line_mask], ferr[line_mask], center_A, sigma_tot))
+    vals = np.asarray(vals, dtype=np.float64)
+    vals = vals[np.isfinite(vals)]
+    return float(np.std(vals, ddof=1)) if vals.size >= 3 else np.nan
+
+
 def _fit_profile(wave, resid, ferr, center0, lsf_sigma):
     if curve_fit is None or wave.size < 4:
         return (np.nan,) * 6
@@ -721,14 +772,21 @@ def measure_catalog(wave_A, flux, flux_err, catalog, *, lsf_fwhm_A,
         if template is not None:
             extra = dict(continuum_template=template, template_name=template_name,
                          template_mask=tmask, template_half_A=template_half_A)
-        out.append(measure_line(wave, flux, flux_err, line_def, lsf_fwhm_A=float(lsf_fwhm_A),
-                                catalog=catalog, windows=windows, null_z=null_z,
-                                null_source=null_source, null_z_spectral=z_spec,
-                                min_placebos=min_placebos, **extra, **kw))
+        m = measure_line(wave, flux, flux_err, line_def, lsf_fwhm_A=float(lsf_fwhm_A),
+                         catalog=catalog, windows=windows, null_z=null_z,
+                         null_source=null_source, null_z_spectral=z_spec,
+                         min_placebos=min_placebos, **extra, **kw)
+        if controls is not None and np.isfinite(m.flux_fit) and np.isfinite(m.centroid_A):
+            m.flux_fit_sigma_emp = flux_fit_sigma_from_controls(
+                wave, controls, flux_err, center_A=float(m.centroid_A),
+                fwhm_intrinsic_A=float(m.fwhm_intrinsic_A), lsf_fwhm_A=float(lsf_fwhm_A), windows=windows,
+                template=template, fit_mask=tmask, half_A=template_half_A, line_center_A=center)
+        out.append(m)
     return out
 
 
 __all__ = ["DETECT_Z", "MARGINAL_Z", "MIN_PLACEBOS", "TEMPLATE_FIT_HALF_A", "Z_GAUSS_99",
            "LineMeasurement", "build_windows", "empirical_scale", "measure_catalog",
            "measure_line", "null_z_from_controls", "null_z_spectral", "placebo_centers",
+           "flux_fit_sigma_from_controls",
            "template_fit_mask"]
