@@ -68,6 +68,20 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "stages/spec_sgf_qc.json"),
     ("C6", (PY, "-m", "musepipe.stages.stage_x05_lpm", "--run-id", "{run}"),
      "stages/spec_lpm_qc.json"),
+    # E4 y G1 ANTES que D1, aunque la letra diga lo contrario. E3 divide su limite de
+    # flujo por el throughput que E4 escribe en
+    # `tables/injection_throughput_by_method.csv`, y E4 no lee nada de E3: con el
+    # orden por numero, E3 leia el throughput de la corrida ANTERIOR (2026-08-20:
+    # un Mdot con un throughput un 13-17 % mas bajo del que E4 acababa de medir).
+    # Y D1 lee de G1 los pares validados y la correlacion de los canales, y G1 necesita
+    # la tabla de E4: con G1 despues de D1, D1 caia a n_eff/n = 1 y a un solo par
+    # (los tres runs nuevos de noviembre de 2026). E4 lee solo productos de B y C, y
+    # G1 los de C4, 04b, B2 y E4: no hay ciclo. La cadena se ordena por dependencia,
+    # no por nombre (`tests/test_rerun_chain.py`); D1 para si falta G1.
+    ("E4", (PY, "-m", "musepipe.stages.stage_h04_injection", "--run-id", "{run}"),
+     "stages/stage_h04_qc.json"),
+    ("G1", (PY, "scripts/run_g1.py", "--run-id", "{run}"),
+     "stages/stage_g1_qc.json"),
     ("D1", (PY, "-m", "musepipe.stages.stage_x10_compare", "--run-id", "{run}"),
      "stages/stage_x10_qc.json"),
     ("D2", (PY, "-m", "musepipe.stages.stage_x11_calibrate", "--run-id", "{run}"),
@@ -78,15 +92,6 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "stages/stage_h01b_qc.json"),
     ("E2", (PY, "-m", "musepipe.stages.stage_h02_artifacts", "--run-id", "{run}"),
      "stages/stage_h02_qc.json"),
-    # E4 ANTES que E3, aunque la letra diga lo contrario: E3 divide su limite de
-    # flujo por el throughput que E4 escribe en
-    # `tables/injection_throughput_by_method.csv`, y E4 no lee nada de E3. Con el
-    # orden por numero, E3 leia el throughput de la corrida ANTERIOR: el
-    # 2026-08-20, con la extraccion nueva, eso dejo el Mdot de E3 calculado con
-    # un throughput un 13-17 % mas bajo del que E4 acababa de medir. La cadena se
-    # ordena por dependencia, no por nombre (`tests/test_rerun_chain.py`).
-    ("E4", (PY, "-m", "musepipe.stages.stage_h04_injection", "--run-id", "{run}"),
-     "stages/stage_h04_qc.json"),
     ("E3", (PY, "-m", "musepipe.stages.stage_h03_limits", "--run-id", "{run}"),
      "stages/stage_h03_qc.json"),
     ("E5", (PY, "-m", "musepipe.stages.stage_h05_contrast", "--run-id", "{run}"),
@@ -97,8 +102,6 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "report/run_summary.json"),
     ("G0", (PY, "scripts/run_g0.py", "--run-id", "{run}"),
      "stages/stage_g0_qc.json"),
-    ("G1", (PY, "scripts/run_g1.py", "--run-id", "{run}"),
-     "stages/stage_g1_qc.json"),
     ("G2", (PY, "-c", "from musepipe.stages.stage_g2_measure_lines import run_stage_g2;"
                       " print(run_stage_g2('{run}'))"),
      "stages/stage_g2_qc.json"),
