@@ -562,22 +562,42 @@ def parse_template_factor(value):
         raise ValueError(f"Could not parse template width factor {value!r}.") from exc
 
 
-def _psf_perturbation_frac(h04_qc):
-    value = ((h04_qc or {}).get("throughput") or {}).get("psf_perturbation_pct")
-    if value is None:
-        value = ((h04_qc or {}).get("throughput") or {}).get("psf_perturbation_frac")
+def _psf_perturbation_frac(h04_qc, method=None):
+    """Fracción del throughput que mueve la PSF ±10 %, y de dónde sale: `(frac | None, fuente)`.
+
+    Con `method`, la de ese método si E4 la da por método (`psf_perturbation_pct_by_method`, auditoría del
+    2026-11-18, punto 9): para 12 b el término de psffit es ±0.07 y no el ±0.09 de la mediana de los seis. Si E4
+    dice que para ese método no la midió (`None`), se devuelve `None` y quien llama lo declara: antes era un 0.0
+    silencioso. Sin la clave por método (un QC de E4 anterior), el escalar de todos los métodos, como antes.
+    """
+    throughput = (h04_qc or {}).get("throughput") or {}
+    por_metodo = throughput.get("psf_perturbation_pct_by_method")
+    if method is not None and isinstance(por_metodo, dict) and method in por_metodo:
+        value = por_metodo[method]
         if value is None:
-            return 0.0
-        return abs(float(value))
-    return abs(float(value)) / 100.0
+            return None, "unmeasured_for_method"
+        return abs(float(value)) / 100.0, "per_method"
+    value = throughput.get("psf_perturbation_pct")
+    if value is None:
+        value = throughput.get("psf_perturbation_frac")
+        if value is None:
+            return 0.0, "absent_in_h04_qc"
+        return abs(float(value)), "pooled_all_methods"
+    return abs(float(value)) / 100.0, "pooled_all_methods"
 
 
-def _throughput_records(rows, *, h04_qc=None):
+def _throughput_records(rows, *, h04_qc=None, method=None):
     records = []
-    psf_frac = _psf_perturbation_frac(h04_qc)
+    psf_frac, _fuente = _psf_perturbation_frac(h04_qc, method)
+    if psf_frac is None:
+        psf_frac = 0.0
     for row in rows:
-        method = _str_cell(row, ("method", "extractor", "name"))
-        if not method:
+        row_method = _str_cell(row, ("method", "extractor", "name"))
+        if not row_method or (method is not None and row_method != method):
+            continue
+        # Las variantes de PSF ±10 % de E4 no son throughput nominal: su efecto entra por `psf_frac`. Contarlas
+        # también aquí las metía dos veces (en la mediana y en la dispersión). Sin columna `variant`, nominal.
+        if (_str_cell(row, ("variant",), default="nominal") or "nominal") != "nominal":
             continue
         snr = _float_cell(row, ("snr", "input_snr", "snr_in", "snr_injected", "injected_snr", "target_snr"))
         throughput = _float_cell(
@@ -607,7 +627,7 @@ def _throughput_records(rows, *, h04_qc=None):
         combined_err = float(math.sqrt(sum(value * value for value in components))) if components else np.nan
         records.append(
             {
-                "method": method,
+                "method": row_method,
                 "template_factor": factor,
                 "snr": float(snr),
                 "throughput": float(throughput),
@@ -642,7 +662,8 @@ def _group_throughput(records):
 
 
 def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None):
-    records = _throughput_records(rows, h04_qc=h04_qc)
+    records = _throughput_records(rows, h04_qc=h04_qc, method=method)
+    _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
     matched = []
     for rec in records:
         if rec["method"] != method:
@@ -686,7 +707,8 @@ def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=
         "throughput": throughput,
         "throughput_err": max(0.0, err),
         "snr_for_throughput": target,
-        "throughput_source": source,
+        "throughput_source": f"{source}; psf term {psf_term}",
+        "psf_term": psf_term,
     }
 
 
@@ -1421,6 +1443,10 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 z_for_throughput,
                 h04_qc=h04_qc,
             )
+            if throughput_payload.get("psf_term") in ("unmeasured_for_method", "absent_in_h04_qc"):
+                open_issues.append(
+                    f"{method}: the PSF +-10% term of the throughput error is {throughput_payload['psf_term']} "
+                    "in E4's QC; the throughput error leaves it out.")
             rows.append(
                 _row_from_limits(
                     method=method,

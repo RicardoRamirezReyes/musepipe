@@ -1284,7 +1284,18 @@ def _throughput_at_snr5(rows, methods):
     return out
 
 
-def _psf_perturbation_pct(rows, methods):
+def _psf_perturbation_pct_by_method(rows, methods):
+    """El cambio de throughput con la PSF ±10 %, en %, POR MÉTODO (auditoría del 2026-11-18, punto 9).
+
+    `_psf_perturbation_pct` lo junta en una mediana para los seis métodos y devuelve 0.0 en silencio si no
+    hay variantes. Aquí cada método da el suyo, y un método sin variantes medidas da `None`, que E3 declara.
+    Misma comparación que el escalar: cada fila `psf_*` contra la mediana de las nominales en la posición
+    real, sin continuo, a 1× LSF y la misma S/N.
+    """
+    return {method: _psf_perturbation_pct(rows, [method], vacio=None) for method in methods}
+
+
+def _psf_perturbation_pct(rows, methods, *, vacio=0.0):
     pcts = []
     for method in methods:
         nominal = [
@@ -1307,7 +1318,7 @@ def _psf_perturbation_pct(rows, methods):
             if base is None or base == 0 or not np.isfinite(float(row["throughput"])):
                 continue
             pcts.append(100.0 * abs(float(row["throughput"]) - base) / abs(base))
-    return float(np.nanmedian(pcts)) if pcts else 0.0
+    return float(np.nanmedian(pcts)) if pcts else vacio
 
 
 def _bias_at_snr5(rows, methods):
@@ -1659,6 +1670,7 @@ def _qc_from_rows(config, paths, rows, methods, cases, budget, regression, conti
         config.get("h04_completeness_input_snr", DEFAULT_COMPLETENESS_INPUT_SNR)
     )
     psf_pct = _psf_perturbation_pct(rows, methods)
+    psf_pct_por_metodo = _psf_perturbation_pct_by_method(rows, methods)
     checks = {
         "v1_regression": {"status": regression["verdict"], **regression},
         "v2_nulls_clean": _v2_nulls_clean(
@@ -1727,6 +1739,8 @@ def _qc_from_rows(config, paths, rows, methods, cases, budget, regression, conti
         "throughput": {
             "per_method_at_snr5": _throughput_at_snr5(rows, methods),
             "psf_perturbation_pct": psf_pct,
+            # por método (`None` = sin variantes medidas para ese método); E3 usa este
+            "psf_perturbation_pct_by_method": psf_pct_por_metodo,
         },
         "bias": {
             "flux_pct_at_snr5": _bias_at_snr5(rows, methods),
