@@ -24,6 +24,7 @@ from .stage_h01_detect import (
     _product_paths_from_config as _h01_product_paths,
     _scan_maximum,
     expected_line_center_A,
+    matched_filter_error,
     matched_filter_point,
     matched_filter_scan,
     search_centers_A,
@@ -486,7 +487,7 @@ def _measured_flux_from_product(paths, cfg, h01_qc, method, factor):
     product = SpectrumProduct.read(product_path)
     wave = np.asarray(product.wave_A, dtype=np.float64)
     good = _good_detection_mask(product)
-    error = np.asarray((product.extra_columns or {}).get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, _error_column = matched_filter_error(product)  # el mismo peso que E1
     expected = expected_line_center_A(float(line.get("rest_A", HALPHA_REST_A)), float(line["rv_sys_kms"]))
     centers = search_centers_A(wave, expected, float(line["search_half_width_kms"]), good)
     scan = matched_filter_scan(wave, _object_residual(product), error, centers, float(lsf_fwhm),
@@ -1047,8 +1048,7 @@ def _matched_sigma_from_product(paths, h01_qc, method, factor):
             "provide h03_matched_sigma_by_method or the calibrated H01 product."
         )
     product = SpectrumProduct.read(product_path)
-    extra = product.extra_columns or {}
-    error = np.asarray(extra.get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, error_column = matched_filter_error(product)  # el mismo peso que E1
     rest_A = float(((h01_qc or {}).get("line") or {}).get("rest_A", HALPHA_REST_A))
     rv_sys = float(((h01_qc or {}).get("line") or {}).get("rv_sys_kms", 0.0))
     lsf_fwhm = ((h01_qc or {}).get("templates") or {}).get("lsf_fwhm_A")
@@ -1066,7 +1066,7 @@ def _matched_sigma_from_product(paths, h01_qc, method, factor):
     )
     if not np.isfinite(sigma) or sigma <= 0:
         raise RuntimeError(f"Could not compute finite matched sigma for {method}.")
-    return {"matched_sigma": float(sigma), "sigma_source": "recomputed_h01_estimator"}
+    return {"matched_sigma": float(sigma), "sigma_source": "recomputed_h01_estimator", "error_column": error_column}
 
 
 def _merge_sigma_maps(*maps):

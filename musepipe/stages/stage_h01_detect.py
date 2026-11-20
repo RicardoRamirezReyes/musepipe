@@ -261,9 +261,32 @@ def matched_filter_point(wave_A, residual, error, center_A, fwhm_A, good_mask):
     return flux, sigma, flux / sigma
 
 
+#: Columna con la que se pesa el filtro adaptado (E1, E2, E3 y G2). Hasta la auditoría del 2026-11-18 era
+#: `flux_err_total`, que suma en cuadratura el término multiplicativo de la PSF de D2 (`sys_psf`, ~9.4 % del
+#: flujo) también sobre la propia línea: en el pico de Hα de ROXs 12 b el error pasaba de 46 a 89, el núcleo de
+#: la línea pesaba ~4 veces menos que sus alas y la σ formal se inflaba (z 11.5 formal contra 13.4-13.9 con la
+#: dispersión de los controles). Un sistemático proporcional al flujo no es ruido: no pesa.
+MATCHED_FILTER_ERROR_COLUMN = "flux_err_stat"
+
+
+def matched_filter_error(product):
+    """`(error, columna)`: el error con que se pesa el filtro adaptado y de qué columna sale.
+
+    En un producto de D2 es `flux_err_stat`. Un producto que no viene de D2 (sintéticos, extracciones en
+    memoria) no la tiene y usa `flux_err`; la columna se devuelve para que quien la use la DECLARE en su QC.
+    Ojo: no vale `extra.get("flux_err_stat", product.flux_err)` sin más, porque D2 escribe
+    `flux_err = flux_err_total`.
+    """
+
+    extra = product.extra_columns or {}
+    if MATCHED_FILTER_ERROR_COLUMN in extra:
+        return np.asarray(extra[MATCHED_FILTER_ERROR_COLUMN], dtype=np.float64), MATCHED_FILTER_ERROR_COLUMN
+    return np.asarray(product.flux_err, dtype=np.float64), "flux_err"
+
+
 def _good_detection_mask(product):
     flags = np.asarray(product.flags, dtype=np.int32)
-    err = np.asarray(product.extra_columns.get("flux_err_total", product.flux_err) if product.extra_columns else product.flux_err)
+    err, _column = matched_filter_error(product)
     return (
         np.isfinite(product.wave_A)
         & np.isfinite(product.flux)
@@ -384,7 +407,7 @@ def analyze_halpha_method(
     good = _good_detection_mask(product)
     expected = expected_line_center_A(rest_A, rv_sys_kms)
     centers = search_centers_A(wave, expected, search_half_width_kms, good)
-    error = np.asarray((product.extra_columns or {}).get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, error_column = matched_filter_error(product)
     object_resid = _object_residual(product)
     object_scan = matched_filter_scan(wave, object_resid, error, centers, lsf_fwhm_A, width_factors, good)
     maximum = _scan_maximum(object_scan)
@@ -684,6 +707,8 @@ def compute_stage_h01_products(config, paths=None) -> StageH01Product:
             "lsf_fwhm_A": float(lsf_fwhm),
             "lsf_source": lsf_source,
             "width_factors": [float(v) for v in cfg.get("h01_template_width_factors", DEFAULT_TEMPLATE_WIDTH_FACTORS)],
+            # con que error se pesa el filtro (objeto y controles), por metodo; ver MATCHED_FILTER_ERROR_COLUMN
+            "error_column_by_method": {method: matched_filter_error(products[method])[1] for method in products},
         },
         "faps": {row["method"]: row["global_empirical_fap"] for row in rows},
         "verdict": verdict,

@@ -104,9 +104,13 @@ def _load_spectrum(path):
         wave = np.asarray(sp["wave_A"], float)
         flux = np.asarray(sp["flux"], float)
         cols = sp.columns.names
-        ferr = np.asarray(sp["flux_err_total"] if "flux_err_total" in cols else sp["flux_err"], float)
+        # El peso de las medidas de línea es el error estadístico (`flux_err_stat`), como en E1/E3: el término
+        # multiplicativo de la PSF de `flux_err_total` también cae sobre la propia línea y no es ruido (auditoría
+        # del 2026-11-18). Un espectro que no viene de D2 no lo tiene y usa `flux_err`.
+        error_column = "flux_err_stat" if "flux_err_stat" in cols else "flux_err"
+        ferr = np.asarray(sp[error_column], float)
         flags = np.asarray(sp["flags"], int) if "flags" in cols else np.zeros(wave.size, int)
-    return wave, flux, ferr, flags
+    return wave, flux, ferr, flags, error_column
 
 
 #: cuanto puede separarse el knob declarado de la medida de A4/M2 antes de que G2
@@ -305,7 +309,7 @@ def compute_stage_g2(cfg, paths):
     g1 = _read_optional(paths["stage_g1_qc_json"]) or {}
     h01 = _read_optional(paths["stage_h01_qc_json"]) or {}
 
-    wave, flux, ferr, flags = _load_spectrum(paths["spectrum_fits"])
+    wave, flux, ferr, flags, error_column = _load_spectrum(paths["spectrum_fits"])
     lsf_fwhm, lsf_source, lsf_issue = _resolve_lsf(cfg, qc00)
     catalog = cfg.get("g2_line_catalog", default_accretion_lines())
     vsys = float(cfg.get("h03_rv_sys_kms", cfg.get("h01_rv_sys_kms", 0.0)))
@@ -404,7 +408,8 @@ def compute_stage_g2(cfg, paths):
     qc = {
         "stage": "g2_measure_lines", "run_id": str(cfg["run_id"]), "provisional": True,
         "rule": "spec_G2_v4",
-        "input_spectrum": {"file": str(paths["spectrum_fits"].name), "method": canonical},
+        "input_spectrum": {"file": str(paths["spectrum_fits"].name), "method": canonical,
+                           "error_column": error_column},
         "lsf_source": lsf_source, "lsf_fwhm_A": lsf_fwhm,
         "covariance_used": "none",  # per-line MC used independent errors in this provisional run
         # --- escala empirica: el diagnostico, no solo el criterio ---
