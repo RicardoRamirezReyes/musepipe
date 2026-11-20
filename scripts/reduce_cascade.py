@@ -208,8 +208,10 @@ def _load_json(path: Path) -> dict[str, object]:
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
+    from musepipe.io import write_json
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json(path, payload, indent=2, sort_keys=True, trailing_newline=True)
 
 
 def _validate_product_headers(products: dict[str, list[str]]) -> None:

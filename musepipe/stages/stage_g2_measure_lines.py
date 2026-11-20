@@ -16,7 +16,7 @@ import numpy as np
 from astropy.io import fits
 
 from ..config import load_run_config
-from ..io import load_calibrated_controls
+from ..io import load_calibrated_controls, write_json
 from ..lines import measure_catalog
 from ..paths import RunPaths
 from ..spectral import resolve_lsf_fwhm_A
@@ -443,7 +443,7 @@ def write_stage_g2(measurements, qc, paths):
         w.writeheader()
         for m in measurements:
             w.writerow(m.to_row())
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     return {"table": paths["table_csv"], "qc_json": paths["qc_json"]}
 
 

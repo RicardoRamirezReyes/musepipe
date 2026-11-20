@@ -26,6 +26,7 @@ from ..classify import (
     frozen_thresholds_hash,
 )
 from ..config import load_run_config
+from ..io import write_json
 from ..constants import MSUN_OVER_MJUP
 from ..paths import RunPaths
 from .stage_g3_accretion import _ajuste_atmosferico_utilizable
@@ -430,7 +431,7 @@ def write_stage_g4(matrix, qc, paths):
                 c = matrix[test][h]
                 cells.append(f"{c['verdict']}:{c['value']}@{c['source']}")
             w.writerow([test] + cells)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     return {"matrix": paths["matrix_csv"], "qc_json": paths["qc_json"]}
 
 
