@@ -68,8 +68,8 @@ en una línea algo resuelta. El estimador único es el **ajuste gaussiano de anc
 ## 5 · Verificaciones
 
 Tests nuevos: `test_filtro_pesa_con_error_estadistico.py` (§1), `test_g2_escala_sin_sesgo.py` (§2),
-`test_lines_rv_del_ajuste.py` (§3), `test_flujo_linea_estimador_unico.py` (§4). **Dos tests existentes fijan la
-escala vieja** y fallan por diseño hasta el «sí» del autor (`tests/test_g2_empirical_scale.py`):
+`test_lines_rv_del_ajuste.py` (§3), `test_flujo_linea_estimador_unico.py` (§4). **Dos tests existentes fijaban la
+escala vieja** y se cambiaron con el «sí» del autor del 2026-11-20 (`tests/test_g2_empirical_scale.py`):
 `test_a_genuinely_strong_line_survives_the_empirical_scale` (`fap_empirical == 0.0` → 1/201) y
 `test_the_quantile_is_the_same_estimator_E3_uses` (inflación = cuantil / 2.326 → la RMS alrededor de cero; la igualdad
 del cuantil con E3 se conserva).

@@ -93,7 +93,8 @@ class EscalaEmpiricaTests(unittest.TestCase):
         m = measure_line(self.wave, flujo, self.ferr, LINEA, lsf_fwhm_A=2.4,
                          n_mc=0, windows=self.windows, null_z=nulls)
         self.assertEqual(m.status, "detected")
-        self.assertEqual(m.fap_empirical, 0.0)
+        # (k + 1)/(n + 1) con k = 0 y 200 controles, como E1 (auditoría del 2026-11-18; «sí» del autor del 2026-11-20)
+        self.assertAlmostEqual(m.fap_empirical, 1 / 201)
 
     def test_quiet_controls_never_boost_significance(self):
         """El suelo en 1: controles tranquilos NO pueden inflar el z del objeto.
@@ -180,7 +181,9 @@ class EscalaEmpiricaTests(unittest.TestCase):
         finitos = np.asarray(nulls)[np.isfinite(nulls)]
         self.assertAlmostEqual(esc["z_quantile"],
                                empirical_upper_quantile(finitos, fap=0.01), places=12)
-        self.assertAlmostEqual(esc["sigma_inflation"], esc["z_quantile"] / Z_GAUSS_99, places=12)
+        # la inflación es la RMS alrededor de cero, no el cuantil / 2.326 (sesgado con 33 controles: 0.89 ± 0.21);
+        # auditoría del 2026-11-18, «sí» del autor del 2026-11-20
+        self.assertAlmostEqual(esc["sigma_inflation"], float(np.sqrt(np.mean(finitos ** 2))), places=12)
 
     def test_n_controls_sets_the_fap_floor(self):
         nulls = null_z_from_controls(self.wave, _controles(self.wave, 33, 1.0),
