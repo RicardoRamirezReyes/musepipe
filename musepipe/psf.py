@@ -574,6 +574,16 @@ _PSFAO_PARAM_NAMES = ("r0", "C", "A", "alpha", "ratio", "theta", "beta")
 #: ajuste (`ARRANQUE_DESPLAZAMIENTO` en `stage_e01_psfao.fit_bin_binary`).
 MAOPPY_CENTRADO_PX = 1e-12
 
+#: Orden de la spline con que se remuestrea la imagen de la PSF en una fase subpíxel.
+#: Era 1 (bilineal) hasta la auditoría del 2026-11-18: la interpolación bilineal
+#: ensancha el núcleo, y en la fase real de las compañeras la caja 3x3 recogía un
+#: 6-8 % menos de PSF que el modelo de C1 —la apcorr, los pesos de optimal y las
+#: plantillas de psffit salían ~7 % (ROXs 42B b) y ~6 % (ROXs 12 b) altos—, mientras
+#: los controles, en posiciones enteras, recibían la plantilla nítida. Con la spline
+#: cúbica la apcorr queda a ~0.1 % del desplazamiento exacto de maoppy. En los nodos
+#: enteros la spline interpola: ahí no cambia nada.
+PSF_SPLINE_ORDER = 3
+
 
 @functools.lru_cache(maxsize=16384)
 def _psfao_image_cached(x_key, npix, system_name, samp, norm_radius):
@@ -613,6 +623,34 @@ def _psfao_image_cached(x_key, npix, system_name, samp, norm_radius):
     if not np.isfinite(total) or total <= 0:
         raise RuntimeError("Psfao normalization within norm_radius failed.")
     return img, total, c
+
+
+#: Coeficientes de la spline de cada imagen de PSF cacheada, por ``id`` de la imagen y con
+#: una referencia débil a ella: si la imagen sale de su caché (o alguien la vacía, como
+#: hace ``scripts/centro_companero.py`` para reconstruir el evaluador antiguo), la entrada
+#: desaparece con ella y nunca se sirven los coeficientes de otra imagen.
+_SPLINE_POR_IMAGEN = {}
+
+
+def _psf_spline_coefficients(img):
+    """Coeficientes de la spline de ``PSF_SPLINE_ORDER`` de una imagen de PSF, una vez por imagen.
+
+    Es lo mismo que haría ``map_coordinates`` con ``prefilter=True`` en cada llamada (para
+    ``mode="constant"`` no rellena: ``spline_filter`` con ese modo), pero calculado una sola
+    vez: C3/C4 evalúan la misma imagen en miles de canales.
+    """
+
+    import weakref
+
+    from scipy.ndimage import spline_filter
+
+    key = id(img)
+    entry = _SPLINE_POR_IMAGEN.get(key)
+    if entry is not None and entry[0]() is img:
+        return entry[1]
+    coeffs = spline_filter(img, order=PSF_SPLINE_ORDER, output=np.float64, mode="constant")
+    _SPLINE_POR_IMAGEN[key] = (weakref.ref(img, lambda _ref, k=key: _SPLINE_POR_IMAGEN.pop(k, None)), coeffs)
+    return coeffs
 
 
 def _psfao_wave_bin_A(model_doc):
@@ -747,9 +785,11 @@ def _evaluate_psfao(model_doc, wavelength_A, dy, dx):
     img, total, c = _psfao_image_cached(
         tuple(round(v, 10) for v in x), npix, system_name, round(samp, 10), round(norm_radius, 6)
     )
+    coeffs = _psf_spline_coefficients(img)
     rows = (c + dy).ravel()
     cols = (c + dx).ravel()
-    vals = map_coordinates(img, [rows, cols], order=1, mode="constant", cval=0.0).reshape(dy.shape)
+    vals = map_coordinates(coeffs, [rows, cols], order=PSF_SPLINE_ORDER, mode="constant", cval=0.0,
+                           prefilter=False).reshape(dy.shape)
     return vals / (total * fwhm_scale ** 2)
 
 
@@ -914,9 +954,11 @@ def _evaluate_mixture(model_doc, wavelength_A, dy, dx):
     img, c = _mixture_image_cached(
         keys, weights, npix, system_name, round(samp, 10), round(norm_radius, 6)
     )
+    coeffs = _psf_spline_coefficients(img)
     rows = (c + dy).ravel()
     cols = (c + dx).ravel()
-    vals = map_coordinates(img, [rows, cols], order=1, mode="constant", cval=0.0).reshape(dy.shape)
+    vals = map_coordinates(coeffs, [rows, cols], order=PSF_SPLINE_ORDER, mode="constant", cval=0.0,
+                           prefilter=False).reshape(dy.shape)
     return vals / (fwhm_scale ** 2)
 
 
