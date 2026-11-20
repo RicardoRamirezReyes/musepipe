@@ -14,11 +14,13 @@ import numpy as np
 
 from ..config import load_run_config
 from ..extraction.product import SpectrumProduct
-from ..io import cube_bunit, flux_unit_cgs as _flux_unit_cgs, read_json, write_csv, write_json
+from ..io import cube_bunit, flux_unit_cgs as _flux_unit_cgs, load_calibrated_controls, read_json, write_csv, write_json
 from ..paths import RunPaths
 from .stage_h01_detect import (
     DEFAULT_TEMPLATE_WIDTH_FACTORS,
     HALPHA_REST_A,
+    _control_paths_from_config as _h01_control_paths,
+    _control_residuals,
     _good_detection_mask,
     _object_residual,
     _product_paths_from_config as _h01_product_paths,
@@ -71,6 +73,9 @@ TABLE_FIELDS = [
     "f_stat_threshold_99",
     "sigma_h01_table",
     "sigma_table_vs_recomputed_pct",
+    "sigma_formal",
+    "sigma_controls",
+    "n_controls_sigma",
     "f_stat_99",
     "f_stat_5sigma_extrap",
     "throughput",
@@ -1130,7 +1135,68 @@ def matched_sigma_for_method_factor(paths, cfg, h01_qc, h01_rows, method, factor
     else:
         # `None` distingue "no habia con que comparar" de "comparado y coincide".
         payload["sigma_table_vs_recomputed_pct"] = None
-    return payload
+    return _sigma_max_formal_y_controles(paths, cfg, h01_qc, method, factor, payload)
+
+
+#: Regla de la σ del límite (spec E3 v3, decisión del autor del 2026-11-20): la mayor entre la σ formal del
+#: filtro y la dispersión del mismo filtro en los controles. El texto del paper decía «σ is the dispersion of
+#: the same statistic at the control positions» y E3 usaba la formal; medido el 2026-11-18, la dispersión de los
+#: controles es 0.66-1.39 veces la formal según el método (1.01 en el canónico de ROXs 42B b).
+SIGMA_RULE = "max(formal, controls)"
+
+
+def _controls_sigma(paths, cfg, h01_qc, method, factor):
+    """`(sd, n, motivo)`: dispersión (ddof=1) del filtro de E1 en los controles calibrados del método.
+
+    Mismo centro (el esperado), mismo ancho, mismo peso (`matched_filter_error` del objeto) y mismo
+    continuo (`_control_residuals` con `h01_continuum_window_A`) que E1 usa con sus controles. Si no hay
+    controles o run, `(None, 0, motivo)`: quien llama lo declara, no lo calla.
+    """
+    run_paths = paths.get("paths") if hasattr(paths, "get") else None
+    if run_paths is None:
+        return None, 0, "no run paths to find the calibrated controls"
+    h01_paths = stage_h01_paths(run_paths.run_id, run_paths.project_root)
+    product_path = _h01_product_paths(cfg or {}, h01_paths)[method]
+    control_path = _h01_control_paths(cfg or {}, h01_paths)[method]
+    if not Path(product_path).exists() or not Path(control_path).exists():
+        return None, 0, f"calibrated controls of {method} not found ({Path(control_path).name})"
+    product = SpectrumProduct.read(product_path)
+    controls = np.atleast_2d(load_calibrated_controls(control_path, object_path=product_path))
+    wave = np.asarray(product.wave_A, dtype=np.float64)
+    good = _good_detection_mask(product)
+    error, _column = matched_filter_error(product)
+    line = (h01_qc or {}).get("line") or {}
+    lsf_fwhm = ((h01_qc or {}).get("templates") or {}).get("lsf_fwhm_A")
+    if lsf_fwhm is None:
+        return None, 0, "H01 QC lacks templates.lsf_fwhm_A"
+    center = expected_line_center_A(float(line.get("rest_A", HALPHA_REST_A)), float(line.get("rv_sys_kms", 0.0)))
+    residuals = _control_residuals(wave, controls, good,
+                                   continuum_window_A=float((cfg or {}).get("h01_continuum_window_A", 80.0)))
+    fluxes = np.asarray([matched_filter_point(wave, r, error, center, float(lsf_fwhm) * float(factor), good)[0]
+                         for r in residuals], dtype=np.float64)
+    fluxes = fluxes[np.isfinite(fluxes)]
+    if fluxes.size < 3:
+        return None, int(fluxes.size), f"fewer than 3 finite control fluxes for {method}"
+    return float(np.std(fluxes, ddof=1)), int(fluxes.size), None
+
+
+def _sigma_max_formal_y_controles(paths, cfg, h01_qc, method, factor, payload):
+    """Aplica `SIGMA_RULE` a un payload de σ formal: guarda las dos y usa la mayor."""
+    out = dict(payload)
+    formal = float(out["matched_sigma"])
+    try:
+        sd, n, motivo = _controls_sigma(paths, cfg, h01_qc, method, factor)
+    except (OSError, ValueError, KeyError) as exc:
+        sd, n, motivo = None, 0, f"could not measure the controls: {exc}"
+    out.update(sigma_formal=formal, sigma_controls=sd, n_controls_sigma=n, sigma_rule=SIGMA_RULE)
+    if sd is None:
+        out["sigma_issue"] = (f"sigma of the limit is the formal one only ({motivo}); the rule "
+                              f"{SIGMA_RULE} could not be applied.")
+        return out
+    if sd > formal:
+        out["matched_sigma"] = float(sd)
+        out["sigma_source"] = f"controls ({SIGMA_RULE}; formal {formal:.6g})"
+    return out
 
 
 def _canonical_method(cfg, paths):
@@ -1227,6 +1293,9 @@ def _row_from_limits(
         "f_measured_source": limit_payload.get("f_measured_source", ""),
         "sigma_h01_table": sigma_payload.get("sigma_h01_table"),
         "sigma_table_vs_recomputed_pct": sigma_payload.get("sigma_table_vs_recomputed_pct"),
+        "sigma_formal": sigma_payload.get("sigma_formal", ""),
+        "sigma_controls": sigma_payload.get("sigma_controls", ""),
+        "n_controls_sigma": sigma_payload.get("n_controls_sigma", ""),
         "throughput": throughput_payload["throughput"],
         "throughput_err": throughput_payload["throughput_err"],
         "snr_for_throughput": throughput_payload["snr_for_throughput"],
@@ -1324,9 +1393,14 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 )
         for factor in factors:
             sigma_payload = matched_sigma_for_method_factor(paths, cfg, h01_qc, h01_rows, method, factor)
+            if sigma_payload.get("sigma_issue"):
+                open_issues.append(f"{method} (template {float(factor):g}x): {sigma_payload['sigma_issue']}")
             if flux_unit_cgs != 1.0:
                 sigma_payload = dict(sigma_payload)
                 sigma_payload["matched_sigma"] = float(sigma_payload["matched_sigma"]) * flux_unit_cgs
+                for clave in ("sigma_formal", "sigma_controls"):
+                    if sigma_payload.get(clave) is not None:
+                        sigma_payload[clave] = float(sigma_payload[clave]) * flux_unit_cgs
                 sigma_payload["sigma_source"] = f"{sigma_payload.get('sigma_source', '')} x flux_unit={flux_unit_cgs:g}"
             limit_payload = {"limit_definition": limit_definition}
             z_for_throughput = z_threshold_for(tail, tail_estimator)
