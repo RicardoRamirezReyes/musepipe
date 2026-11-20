@@ -155,6 +155,10 @@ def stage_h03_paths(run_id, project_root=None):
         "spec_calibrated_optimal_ls_object": paths.stage_dir / "spec_calibrated_optimal_ls_object.fits",
         "spec_calibrated_optimal_psfsub_object": paths.stage_dir / "spec_calibrated_optimal_psfsub_object.fits",
         "spec_calibrated_psffit_object": paths.stage_dir / "spec_calibrated_psffit_object.fits",
+        # D2 entrega los seis métodos; sin estas dos, la sigma de sgf y lpm dependía del ancho que E1 prefirió
+        # (ROXs12b_sin270_20261115, 2026-11-16: E1 prefirió 2.0 y E3 se cayó pidiendo 1.0).
+        "spec_calibrated_sgf_object": paths.stage_dir / "spec_calibrated_sgf_object.fits",
+        "spec_calibrated_lpm_object": paths.stage_dir / "spec_calibrated_lpm_object.fits",
         "halpha_upper_limits_csv": paths.table_dir / "halpha_upper_limits.csv",
         "literature_csv": root / "musepipe" / "qc" / "data" / "halpha_literature_limits.csv",
         "plot_dir": plot_dir,
