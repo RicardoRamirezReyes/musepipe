@@ -30,6 +30,8 @@ TABLE_FIELDS = [
     "ew_A", "ew_err_A", "centroid_A", "centroid_err_A",
     "fwhm_obs_A", "fwhm_intrinsic_A", "fwhm_intrinsic_err_A", "asymmetry",
     "rv_kms", "rv_err_kms", "z_score", "flux_upper_limit_5sigma",
+    # auditoria del 2026-11-18: el centro y la velocidad son los del ajuste; el primer momento, aparte
+    "rv_source", "centroid_moment_A", "centroid_moment_err_A", "rv_moment_kms", "rv_moment_err_kms",
     # La escala empirica viaja en la tabla, no solo en el QC: `sigma_inflation`
     # por linea y por metodo es la metrica de salud que deja ver un salto entre
     # reducciones o entre metodos que no se explique por el procedimiento.

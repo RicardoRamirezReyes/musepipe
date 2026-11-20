@@ -78,6 +78,15 @@ class LineMeasurement:
     asymmetry: float = np.nan
     rv_kms: float = np.nan
     rv_err_kms: float = np.nan
+    #: de donde salen `centroid_A` y `rv_kms`: `profile_fit` (el centro del ajuste gaussiano) o, si el ajuste
+    #: falla, `first_moment`. Hasta la auditoria del 2026-11-18 `centroid_A` era el del ajuste y `rv_kms`, con
+    #: su error, el del primer momento (sensible a la AO): el paper imprimia -24 +- 10 km/s donde el centro
+    #: ajustado da -12 respecto a la sistemica. El primer momento queda en sus propias columnas.
+    rv_source: str = ""
+    centroid_moment_A: float = np.nan
+    centroid_moment_err_A: float = np.nan
+    rv_moment_kms: float = np.nan
+    rv_moment_err_kms: float = np.nan
     z_score: float = np.nan
     #: --- escala EMPIRICA: la misma medida repetida en los controles ---
     #: `z_score` esta en unidades del sigma PROPAGADO canal a canal, que en una
@@ -460,8 +469,18 @@ def measure_line(wave_A, flux, flux_err, line_def, *, lsf_fwhm_A, vsys_kms=0.0,
             if throughput:
                 m.flux_upper_limit_99 = float(
                     (max(float(f_mf), 0.0) + Z_GAUSS_99 * m.flux_mf_sigma_emp) / float(throughput))
+    # Centro y velocidad: del ajuste; el primer momento, aparte (ver `rv_source`).
+    m.centroid_moment_A, m.centroid_moment_err_A = m.centroid_A, m.centroid_err_A
+    m.rv_moment_kms, m.rv_moment_err_kms = m.rv_kms, m.rv_err_kms
     if np.isfinite(cen_fit):
-        m.centroid_A = cen_fit if np.isfinite(cen_fit) else m.centroid_A
+        m.centroid_A = float(cen_fit)
+        m.centroid_err_A = float(cen_fit_err) if np.isfinite(cen_fit_err) else np.nan
+        m.rv_kms = float(C_KMS * (cen_fit - center0 * (1.0 + float(vsys_kms) / C_KMS)) / center0)
+        m.rv_err_kms = (float(np.hypot(C_KMS * m.centroid_err_A / center0, float(wl_cal_err_kms)))
+                        if np.isfinite(m.centroid_err_A) else np.nan)
+        m.rv_source = "profile_fit"
+    else:
+        m.rv_source = "first_moment"
     m.flags = tuple(flags)
     return m
 
