@@ -607,13 +607,15 @@ def null_z_from_controls(wave_A, control_fluxes, flux_err, *, center_A, lsf_fwhm
 def empirical_scale(null_z, object_z=None, *, fap=0.01):
     """Escala empirica de una linea a partir de sus controles.
 
-    `sigma_inflation` es el cuantil (1-`fap`) de los controles dividido por el z
-    gaussiano equivalente: 1.0 significa que el sigma propagado ya describe la
-    dispersion real, y 18 significa que se queda 18 veces corto.
+    `sigma_inflation` es la dispersion de los `z` de los controles alrededor de cero (la raiz del valor
+    cuadratico medio): 1.0 significa que el sigma propagado ya describe la dispersion real, y 18 significa que
+    se queda 18 veces corto. Alrededor de cero y no de la media, para que un sesgo comun de los controles
+    tambien cuente como ruido.
 
-    El cuantil se toma con `empirical_upper_quantile` de E3 —el mismo estimador
-    que usa el limite superior— para que las dos etapas no midan lo mismo de dos
-    maneras distintas.
+    Hasta la auditoria del 2026-11-18 era el cuantil 99 de los controles (con 33, su maximo) dividido por 2.326:
+    el maximo de 33 gaussianas vale en media 2.07, asi que la inflacion salia 0.89 +- 0.21 cuando es 1, y los
+    limites de G2 quedaban ~10 % apretados. El cuantil se sigue publicando (`z_quantile`, con el estimador de
+    E3) como diagnostico. `fap_empirical` es (k + 1)/(n + 1), como `empirical_fap` de E1: con k = 0 no es 0.
     """
     from .stages.stage_h03_limits import empirical_upper_quantile
 
@@ -622,18 +624,20 @@ def empirical_scale(null_z, object_z=None, *, fap=0.01):
     if vals.size == 0:
         return None
     z_q = float(empirical_upper_quantile(vals, fap=float(fap)))
-    inflation = z_q / Z_GAUSS_99 if np.isfinite(z_q) and z_q > 0 else np.nan
+    rms = float(np.sqrt(np.mean(vals ** 2))) if vals.size >= 2 else np.nan
+    inflation = rms if np.isfinite(rms) and rms > 0 else np.nan
     out = {
         "n_controls": int(vals.size),
         "z_quantile": z_q,
         "fap_used": float(fap),
         "sigma_inflation": float(inflation),
+        "inflation_estimator": "rms_about_zero",
         "min_resolvable_fap": float(1.0 / (vals.size + 1)),
         "null_median": float(np.median(vals)),
         "null_max": float(np.max(vals)),
     }
     if object_z is not None and np.isfinite(object_z):
-        out["fap_empirical"] = float(np.mean(vals >= float(object_z)))
+        out["fap_empirical"] = float((np.sum(vals >= float(object_z)) + 1) / (vals.size + 1))
     return out
 
 
