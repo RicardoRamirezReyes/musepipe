@@ -36,6 +36,7 @@ from musepipe.covariance import (
     combine_budget_quadrature,
     method_verdict,
     spatial_inflation_by_box,
+    spatial_inflation_from_channel_differences,
     spectral_covariance_blocks,
 )
 
@@ -127,17 +128,19 @@ def build_g1(run_id, project_root=None):
     n_eff_med = float(np.median(neff_blocks)) if neff_blocks else float("nan")
     boot_err = bootstrap_corr_length_error(ctrl, block_size=200, max_lag=15, n_boot=200, seed=0)
 
-    # --- spatial inflation from a source-free corner of a continuum slice ---
-    with fits.open(stage_dir / "stage02_xcorr_cube_stack.fits", memmap=True) as h:
-        cube = np.asarray(h["CUBES"].data, dtype=np.float64)
-        wave = np.asarray(h["WAVELENGTH"].data, dtype=np.float64)
-    if cube.ndim == 4:
-        cube = cube[0]
+    # --- spatial inflation: adjacent-channel differences in a source-free corner ---
+    # Sobre diferencias de canales vecinos y no sobre una mediana de continuo: esta mide la estructura del halo
+    # (5.5x / 19x), aquella el ruido remuestreado (1.7x / 1.8x). Auditoria del 2026-11-18, T11.
     band = (6600.0, 6800.0)
-    sel = np.isfinite(wave) & (wave >= band[0]) & (wave <= band[1])
-    cont = np.nanmedian(cube[sel], axis=0)
-    corner = cont[0:60, 0:60]  # away from primary (~85,85) and companion (~155,76)
-    spatial = spatial_inflation_by_box(corner, boxes=(1, 2, 3, 4, 5), n_samples=400, seed=0)
+    with fits.open(stage_dir / "stage02_xcorr_cube_stack.fits", memmap=True) as h:
+        wave = np.asarray(h["WAVELENGTH"].data, dtype=np.float64)
+        idx = np.where(np.isfinite(wave) & (wave >= band[0]) & (wave <= band[1]))[0]
+        data = h["CUBES"].data
+        band_cube = np.asarray((data[0] if data.ndim == 4 else data)[idx[0]:idx[-1] + 1], dtype=np.float64)
+    region = (slice(0, 60), slice(0, 60))  # away from primary (~85,85) and companion (~155,76)
+    espacial = spatial_inflation_from_channel_differences(band_cube, region=region, boxes=(1, 2, 3, 4, 5),
+                                                          n_samples=400, seed=0)
+    spatial = espacial["by_box"]
 
     np.savez(stage_dir / "g1_channel_covariance.npz", **covariance_npz_payload(cov))
 
@@ -204,6 +207,9 @@ def build_g1(run_id, project_root=None):
             "n_eff_over_n_median": n_eff_med,
             "rho_1_median": cov["rho_1_median"],
             "spatial_inflation_by_box": {str(k): v for k, v in spatial.items()},
+            "spatial_inflation_method": "adjacent_channel_differences_6600_6800A_corner_60px",
+            "spatial_inflation_p16_p84": {str(k): [espacial["p16"][k], espacial["p84"][k]] for k in spatial},
+            "spatial_inflation_n_pairs": espacial["n_pairs"],
             "domain_note": "control covariance does NOT capture the companion-position halo systematic (that is the injection bias budget).",
         },
         "sensitivity_table": "tables/g1_sensitivity.csv",
