@@ -13,8 +13,6 @@
 |---|---|---|---|
 | A4/M5: STAT por spaxel (mediana) | 4.26× | 7.01× | 8.18× |
 | A4/M5: STAT en caja 3×3 (mediana) | — | 12.64× | 17.17× |
-| G1: inflación de varianza, caja 3×3 | 6.45× | 5.54× | 5.55× |
-| G1: inflación de varianza, caja 5×5 | 16.96× | 19.08× | 19.06× |
 | G1: longitud de correlación espectral | 1.45 ± 0.08 can. | 1.37 ± 0.01 can. | 1.49 ± 0.04 can. |
 | G1: n_eff / n | 0.69 | 0.73 | 0.67 |
 
@@ -51,22 +49,30 @@ ver `docs/spec_D1_v2_codex_method_comparison.md`).
 - Causa: la covarianza introducida por el remuestreo del cubo (ver §3–§4). El STAT propaga
   varianza por píxel independiente, hipótesis rota tras el regrid.
 
-## 2. Inflación de ruido espacial integrada en apertura (G1)
+## 2. Inflación de ruido espacial integrada en apertura
 
-La varianza real integrada en una caja N×N respecto a la ingenua (√N) crece con el tamaño
-de la apertura. Fuente: `runs/ROXs12b_B_adp/stages/stage_g1_qc.json` →
-`covariance.spatial_inflation_by_box`:
+La varianza de la suma en una caja N×N respecto a la suma de las varianzas por píxel, medida
+sobre **diferencias de canales adyacentes** (6600–6800 Å) del cubo alineado, que quitan todo lo
+estático (auditoría 2026-11-18, `~/muse_sesion_20261118/auditoria/T11_codigo/`):
 
-| Caja | Factor de inflación |
-|---|---|
-| 1×1 | 1.00 |
-| 2×2 | 2.98 |
-| **3×3** | **6.45** (≈ 6.5×) |
-| 4×4 | 11.31 |
-| **5×5** | **16.96** (≈ 17×) |
+| Caja | `ROXs42Bb_sinbanda_20261111` | `ROXs12b_sin270_20261115` |
+|---|---|---|
+| 2×2 | 1.57 | 1.51 |
+| **3×3** | **1.68** | **1.67** |
+| 4×4 | 1.72 | 1.69 |
+| **5×5** | **1.83** | **1.79** |
 
-Es decir: sumar señal en una caja 3×3 infla la varianza ~6.5× frente a la suma ingenua, y
-~17× en 5×5. Cualquier σ de apertura calculado como √(Σ STAT) está mal por estos factores.
+Coincide con el cociente por canal de A4/M5 (STAT en caja 3×3 / STAT por spaxel: 1.8 y 1.9).
+
+**Un `covariance.spatial_inflation_by_box` de G1 sin `spatial_inflation_method` no vale** (5.5× en
+3×3, 19× en 5×5; 6.45/16.96 en el cubo de julio): hasta la auditoría, `scripts/run_g1.py` lo calculaba
+sobre una mediana de continuo de 160 canales en una esquina sin restar, y medía la estructura suave del
+halo (quitar un plano deja 5.5/17; una mediana 9×9, 1.2–1.6/1.8–2.8), no el ruido. Ningún código lo usa
+aguas abajo. Desde la rama `recorrida-auditoria` G1 lo mide sobre diferencias de canales adyacentes
+(`covariance.spatial_inflation_from_channel_differences`; el QC lleva `spatial_inflation_method`,
+percentiles 16–84 y número de pares) y da las cifras de la tabla; los QC de G1 lo tendrán tras la re-corrida.
+
+Cualquier σ de apertura calculado como √(Σ STAT) está mal: por el factor de §1 y por éste.
 
 ## 3. Correlación espectral (G1)
 
