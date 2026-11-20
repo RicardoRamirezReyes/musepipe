@@ -426,7 +426,11 @@ def analyze_halpha_method(
     parametric_family="gumbel",
     parametric_n_boot=0,
     parametric_seed=None,
+    control_residuals=None,
 ):
+    """E1 en una línea. `control_residuals`, si se da, son los residuos de `_control_residuals` ya calculados para
+    ESTE producto, controles y ventana de continuo: no dependen de `rest_A`, y la T5 de E2 los reutiliza en sus diez
+    ventanas (la mediana corrida es ~80 % del tiempo de una llamada)."""
     product.validate()
     if str(product.header.get("WFRAME", "")).lower() not in {"barycentric", "topocentric"}:
         raise ValueError(f"Unknown wavelength frame for {method}: {product.header.get('WFRAME')!r}.")
@@ -440,7 +444,12 @@ def analyze_halpha_method(
     maximum = _scan_maximum(object_scan)
     if maximum is None:
         raise ValueError(f"No finite matched-filter value for {method}.")
-    control_resid = _control_residuals(wave, controls, good, continuum_window_A=continuum_window_A)
+    if control_residuals is None:
+        control_resid = _control_residuals(wave, controls, good, continuum_window_A=continuum_window_A)
+    else:
+        control_resid = np.asarray(control_residuals, dtype=np.float64)
+        if control_resid.shape != np.shape(controls):
+            raise ValueError(f"control_residuals shape {control_resid.shape} != controls {np.shape(controls)}")
     control_scans = []
     null_maxima = []
     for control in control_resid:
