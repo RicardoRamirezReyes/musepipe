@@ -14,16 +14,19 @@ import numpy as np
 
 from ..config import load_run_config
 from ..extraction.product import SpectrumProduct
-from ..io import cube_bunit, flux_unit_cgs as _flux_unit_cgs, read_json, write_csv, write_json
+from ..io import cube_bunit, flux_unit_cgs as _flux_unit_cgs, load_calibrated_controls, read_json, write_csv, write_json
 from ..paths import RunPaths
 from .stage_h01_detect import (
     DEFAULT_TEMPLATE_WIDTH_FACTORS,
     HALPHA_REST_A,
+    _control_paths_from_config as _h01_control_paths,
+    _control_residuals,
     _good_detection_mask,
     _object_residual,
     _product_paths_from_config as _h01_product_paths,
     _scan_maximum,
     expected_line_center_A,
+    matched_filter_error,
     matched_filter_point,
     matched_filter_scan,
     search_centers_A,
@@ -70,6 +73,9 @@ TABLE_FIELDS = [
     "f_stat_threshold_99",
     "sigma_h01_table",
     "sigma_table_vs_recomputed_pct",
+    "sigma_formal",
+    "sigma_controls",
+    "n_controls_sigma",
     "f_stat_99",
     "f_stat_5sigma_extrap",
     "throughput",
@@ -155,6 +161,10 @@ def stage_h03_paths(run_id, project_root=None):
         "spec_calibrated_optimal_ls_object": paths.stage_dir / "spec_calibrated_optimal_ls_object.fits",
         "spec_calibrated_optimal_psfsub_object": paths.stage_dir / "spec_calibrated_optimal_psfsub_object.fits",
         "spec_calibrated_psffit_object": paths.stage_dir / "spec_calibrated_psffit_object.fits",
+        # D2 entrega los seis métodos; sin estas dos, la sigma de sgf y lpm dependía del ancho que E1 prefirió
+        # (ROXs12b_sin270_20261115, 2026-11-16: E1 prefirió 2.0 y E3 se cayó pidiendo 1.0).
+        "spec_calibrated_sgf_object": paths.stage_dir / "spec_calibrated_sgf_object.fits",
+        "spec_calibrated_lpm_object": paths.stage_dir / "spec_calibrated_lpm_object.fits",
         "halpha_upper_limits_csv": paths.table_dir / "halpha_upper_limits.csv",
         "literature_csv": root / "musepipe" / "qc" / "data" / "halpha_literature_limits.csv",
         "plot_dir": plot_dir,
@@ -482,7 +492,7 @@ def _measured_flux_from_product(paths, cfg, h01_qc, method, factor):
     product = SpectrumProduct.read(product_path)
     wave = np.asarray(product.wave_A, dtype=np.float64)
     good = _good_detection_mask(product)
-    error = np.asarray((product.extra_columns or {}).get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, _error_column = matched_filter_error(product)  # el mismo peso que E1
     expected = expected_line_center_A(float(line.get("rest_A", HALPHA_REST_A)), float(line["rv_sys_kms"]))
     centers = search_centers_A(wave, expected, float(line["search_half_width_kms"]), good)
     scan = matched_filter_scan(wave, _object_residual(product), error, centers, float(lsf_fwhm),
@@ -552,22 +562,42 @@ def parse_template_factor(value):
         raise ValueError(f"Could not parse template width factor {value!r}.") from exc
 
 
-def _psf_perturbation_frac(h04_qc):
-    value = ((h04_qc or {}).get("throughput") or {}).get("psf_perturbation_pct")
-    if value is None:
-        value = ((h04_qc or {}).get("throughput") or {}).get("psf_perturbation_frac")
+def _psf_perturbation_frac(h04_qc, method=None):
+    """Fracción del throughput que mueve la PSF ±10 %, y de dónde sale: `(frac | None, fuente)`.
+
+    Con `method`, la de ese método si E4 la da por método (`psf_perturbation_pct_by_method`, auditoría del
+    2026-11-18, punto 9): para 12 b el término de psffit es ±0.07 y no el ±0.09 de la mediana de los seis. Si E4
+    dice que para ese método no la midió (`None`), se devuelve `None` y quien llama lo declara: antes era un 0.0
+    silencioso. Sin la clave por método (un QC de E4 anterior), el escalar de todos los métodos, como antes.
+    """
+    throughput = (h04_qc or {}).get("throughput") or {}
+    por_metodo = throughput.get("psf_perturbation_pct_by_method")
+    if method is not None and isinstance(por_metodo, dict) and method in por_metodo:
+        value = por_metodo[method]
         if value is None:
-            return 0.0
-        return abs(float(value))
-    return abs(float(value)) / 100.0
+            return None, "unmeasured_for_method"
+        return abs(float(value)) / 100.0, "per_method"
+    value = throughput.get("psf_perturbation_pct")
+    if value is None:
+        value = throughput.get("psf_perturbation_frac")
+        if value is None:
+            return 0.0, "absent_in_h04_qc"
+        return abs(float(value)), "pooled_all_methods"
+    return abs(float(value)) / 100.0, "pooled_all_methods"
 
 
-def _throughput_records(rows, *, h04_qc=None):
+def _throughput_records(rows, *, h04_qc=None, method=None):
     records = []
-    psf_frac = _psf_perturbation_frac(h04_qc)
+    psf_frac, _fuente = _psf_perturbation_frac(h04_qc, method)
+    if psf_frac is None:
+        psf_frac = 0.0
     for row in rows:
-        method = _str_cell(row, ("method", "extractor", "name"))
-        if not method:
+        row_method = _str_cell(row, ("method", "extractor", "name"))
+        if not row_method or (method is not None and row_method != method):
+            continue
+        # Las variantes de PSF ±10 % de E4 no son throughput nominal: su efecto entra por `psf_frac`. Contarlas
+        # también aquí las metía dos veces (en la mediana y en la dispersión). Sin columna `variant`, nominal.
+        if (_str_cell(row, ("variant",), default="nominal") or "nominal") != "nominal":
             continue
         snr = _float_cell(row, ("snr", "input_snr", "snr_in", "snr_injected", "injected_snr", "target_snr"))
         throughput = _float_cell(
@@ -597,7 +627,7 @@ def _throughput_records(rows, *, h04_qc=None):
         combined_err = float(math.sqrt(sum(value * value for value in components))) if components else np.nan
         records.append(
             {
-                "method": method,
+                "method": row_method,
                 "template_factor": factor,
                 "snr": float(snr),
                 "throughput": float(throughput),
@@ -632,7 +662,8 @@ def _group_throughput(records):
 
 
 def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None):
-    records = _throughput_records(rows, h04_qc=h04_qc)
+    records = _throughput_records(rows, h04_qc=h04_qc, method=method)
+    _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
     matched = []
     for rec in records:
         if rec["method"] != method:
@@ -676,7 +707,8 @@ def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=
         "throughput": throughput,
         "throughput_err": max(0.0, err),
         "snr_for_throughput": target,
-        "throughput_source": source,
+        "throughput_source": f"{source}; psf term {psf_term}",
+        "psf_term": psf_term,
     }
 
 
@@ -1043,8 +1075,7 @@ def _matched_sigma_from_product(paths, h01_qc, method, factor):
             "provide h03_matched_sigma_by_method or the calibrated H01 product."
         )
     product = SpectrumProduct.read(product_path)
-    extra = product.extra_columns or {}
-    error = np.asarray(extra.get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, error_column = matched_filter_error(product)  # el mismo peso que E1
     rest_A = float(((h01_qc or {}).get("line") or {}).get("rest_A", HALPHA_REST_A))
     rv_sys = float(((h01_qc or {}).get("line") or {}).get("rv_sys_kms", 0.0))
     lsf_fwhm = ((h01_qc or {}).get("templates") or {}).get("lsf_fwhm_A")
@@ -1062,7 +1093,7 @@ def _matched_sigma_from_product(paths, h01_qc, method, factor):
     )
     if not np.isfinite(sigma) or sigma <= 0:
         raise RuntimeError(f"Could not compute finite matched sigma for {method}.")
-    return {"matched_sigma": float(sigma), "sigma_source": "recomputed_h01_estimator"}
+    return {"matched_sigma": float(sigma), "sigma_source": "recomputed_h01_estimator", "error_column": error_column}
 
 
 def _merge_sigma_maps(*maps):
@@ -1126,7 +1157,68 @@ def matched_sigma_for_method_factor(paths, cfg, h01_qc, h01_rows, method, factor
     else:
         # `None` distingue "no habia con que comparar" de "comparado y coincide".
         payload["sigma_table_vs_recomputed_pct"] = None
-    return payload
+    return _sigma_max_formal_y_controles(paths, cfg, h01_qc, method, factor, payload)
+
+
+#: Regla de la σ del límite (spec E3 v3, decisión del autor del 2026-11-20): la mayor entre la σ formal del
+#: filtro y la dispersión del mismo filtro en los controles. El texto del paper decía «σ is the dispersion of
+#: the same statistic at the control positions» y E3 usaba la formal; medido el 2026-11-18, la dispersión de los
+#: controles es 0.66-1.39 veces la formal según el método (1.01 en el canónico de ROXs 42B b).
+SIGMA_RULE = "max(formal, controls)"
+
+
+def _controls_sigma(paths, cfg, h01_qc, method, factor):
+    """`(sd, n, motivo)`: dispersión (ddof=1) del filtro de E1 en los controles calibrados del método.
+
+    Mismo centro (el esperado), mismo ancho, mismo peso (`matched_filter_error` del objeto) y mismo
+    continuo (`_control_residuals` con `h01_continuum_window_A`) que E1 usa con sus controles. Si no hay
+    controles o run, `(None, 0, motivo)`: quien llama lo declara, no lo calla.
+    """
+    run_paths = paths.get("paths") if hasattr(paths, "get") else None
+    if run_paths is None:
+        return None, 0, "no run paths to find the calibrated controls"
+    h01_paths = stage_h01_paths(run_paths.run_id, run_paths.project_root)
+    product_path = _h01_product_paths(cfg or {}, h01_paths)[method]
+    control_path = _h01_control_paths(cfg or {}, h01_paths)[method]
+    if not Path(product_path).exists() or not Path(control_path).exists():
+        return None, 0, f"calibrated controls of {method} not found ({Path(control_path).name})"
+    product = SpectrumProduct.read(product_path)
+    controls = np.atleast_2d(load_calibrated_controls(control_path, object_path=product_path))
+    wave = np.asarray(product.wave_A, dtype=np.float64)
+    good = _good_detection_mask(product)
+    error, _column = matched_filter_error(product)
+    line = (h01_qc or {}).get("line") or {}
+    lsf_fwhm = ((h01_qc or {}).get("templates") or {}).get("lsf_fwhm_A")
+    if lsf_fwhm is None:
+        return None, 0, "H01 QC lacks templates.lsf_fwhm_A"
+    center = expected_line_center_A(float(line.get("rest_A", HALPHA_REST_A)), float(line.get("rv_sys_kms", 0.0)))
+    residuals = _control_residuals(wave, controls, good,
+                                   continuum_window_A=float((cfg or {}).get("h01_continuum_window_A", 80.0)))
+    fluxes = np.asarray([matched_filter_point(wave, r, error, center, float(lsf_fwhm) * float(factor), good)[0]
+                         for r in residuals], dtype=np.float64)
+    fluxes = fluxes[np.isfinite(fluxes)]
+    if fluxes.size < 3:
+        return None, int(fluxes.size), f"fewer than 3 finite control fluxes for {method}"
+    return float(np.std(fluxes, ddof=1)), int(fluxes.size), None
+
+
+def _sigma_max_formal_y_controles(paths, cfg, h01_qc, method, factor, payload):
+    """Aplica `SIGMA_RULE` a un payload de σ formal: guarda las dos y usa la mayor."""
+    out = dict(payload)
+    formal = float(out["matched_sigma"])
+    try:
+        sd, n, motivo = _controls_sigma(paths, cfg, h01_qc, method, factor)
+    except (OSError, ValueError, KeyError) as exc:
+        sd, n, motivo = None, 0, f"could not measure the controls: {exc}"
+    out.update(sigma_formal=formal, sigma_controls=sd, n_controls_sigma=n, sigma_rule=SIGMA_RULE)
+    if sd is None:
+        out["sigma_issue"] = (f"sigma of the limit is the formal one only ({motivo}); the rule "
+                              f"{SIGMA_RULE} could not be applied.")
+        return out
+    if sd > formal:
+        out["matched_sigma"] = float(sd)
+        out["sigma_source"] = f"controls ({SIGMA_RULE}; formal {formal:.6g})"
+    return out
 
 
 def _canonical_method(cfg, paths):
@@ -1223,6 +1315,9 @@ def _row_from_limits(
         "f_measured_source": limit_payload.get("f_measured_source", ""),
         "sigma_h01_table": sigma_payload.get("sigma_h01_table"),
         "sigma_table_vs_recomputed_pct": sigma_payload.get("sigma_table_vs_recomputed_pct"),
+        "sigma_formal": sigma_payload.get("sigma_formal", ""),
+        "sigma_controls": sigma_payload.get("sigma_controls", ""),
+        "n_controls_sigma": sigma_payload.get("n_controls_sigma", ""),
         "throughput": throughput_payload["throughput"],
         "throughput_err": throughput_payload["throughput_err"],
         "snr_for_throughput": throughput_payload["snr_for_throughput"],
@@ -1320,9 +1415,14 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 )
         for factor in factors:
             sigma_payload = matched_sigma_for_method_factor(paths, cfg, h01_qc, h01_rows, method, factor)
+            if sigma_payload.get("sigma_issue"):
+                open_issues.append(f"{method} (template {float(factor):g}x): {sigma_payload['sigma_issue']}")
             if flux_unit_cgs != 1.0:
                 sigma_payload = dict(sigma_payload)
                 sigma_payload["matched_sigma"] = float(sigma_payload["matched_sigma"]) * flux_unit_cgs
+                for clave in ("sigma_formal", "sigma_controls"):
+                    if sigma_payload.get(clave) is not None:
+                        sigma_payload[clave] = float(sigma_payload[clave]) * flux_unit_cgs
                 sigma_payload["sigma_source"] = f"{sigma_payload.get('sigma_source', '')} x flux_unit={flux_unit_cgs:g}"
             limit_payload = {"limit_definition": limit_definition}
             z_for_throughput = z_threshold_for(tail, tail_estimator)
@@ -1343,6 +1443,10 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 z_for_throughput,
                 h04_qc=h04_qc,
             )
+            if throughput_payload.get("psf_term") in ("unmeasured_for_method", "absent_in_h04_qc"):
+                open_issues.append(
+                    f"{method}: the PSF +-10% term of the throughput error is {throughput_payload['psf_term']} "
+                    "in E4's QC; the throughput error leaves it out.")
             rows.append(
                 _row_from_limits(
                     method=method,

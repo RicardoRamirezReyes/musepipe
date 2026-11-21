@@ -55,6 +55,13 @@ TABLE_FIELDS = [
     "global_parametric_fap",
     "parametric_fap_ks_p",
     "parametric_fap_extrapolation_sd",
+    # el maximo del barrido SOLO con la plantilla de 1x LSF: para comparar los metodos a un mismo ancho. El
+    # `matched_flux` de arriba es el de la plantilla de z maxima, y mezclar anchos entre metodos inventaba la
+    # dispersion de 12.1 % de tab:lines (auditoria del 2026-11-18, T1; a un ancho, 2-5 %).
+    "flux_lsf1",
+    "sigma_lsf1",
+    "z_lsf1",
+    "peak_wave_lsf1_A",
 ]
 
 
@@ -261,9 +268,32 @@ def matched_filter_point(wave_A, residual, error, center_A, fwhm_A, good_mask):
     return flux, sigma, flux / sigma
 
 
+#: Columna con la que se pesa el filtro adaptado (E1, E2, E3 y G2). Hasta la auditoría del 2026-11-18 era
+#: `flux_err_total`, que suma en cuadratura el término multiplicativo de la PSF de D2 (`sys_psf`, ~9.4 % del
+#: flujo) también sobre la propia línea: en el pico de Hα de ROXs 12 b el error pasaba de 46 a 89, el núcleo de
+#: la línea pesaba ~4 veces menos que sus alas y la σ formal se inflaba (z 11.5 formal contra 13.4-13.9 con la
+#: dispersión de los controles). Un sistemático proporcional al flujo no es ruido: no pesa.
+MATCHED_FILTER_ERROR_COLUMN = "flux_err_stat"
+
+
+def matched_filter_error(product):
+    """`(error, columna)`: el error con que se pesa el filtro adaptado y de qué columna sale.
+
+    En un producto de D2 es `flux_err_stat`. Un producto que no viene de D2 (sintéticos, extracciones en
+    memoria) no la tiene y usa `flux_err`; la columna se devuelve para que quien la use la DECLARE en su QC.
+    Ojo: no vale `extra.get("flux_err_stat", product.flux_err)` sin más, porque D2 escribe
+    `flux_err = flux_err_total`.
+    """
+
+    extra = product.extra_columns or {}
+    if MATCHED_FILTER_ERROR_COLUMN in extra:
+        return np.asarray(extra[MATCHED_FILTER_ERROR_COLUMN], dtype=np.float64), MATCHED_FILTER_ERROR_COLUMN
+    return np.asarray(product.flux_err, dtype=np.float64), "flux_err"
+
+
 def _good_detection_mask(product):
     flags = np.asarray(product.flags, dtype=np.int32)
-    err = np.asarray(product.extra_columns.get("flux_err_total", product.flux_err) if product.extra_columns else product.flux_err)
+    err, _column = matched_filter_error(product)
     return (
         np.isfinite(product.wave_A)
         & np.isfinite(product.flux)
@@ -345,6 +375,26 @@ def _scan_maximum(scan):
     }
 
 
+def _scan_maximum_at_factor(scan, factor):
+    """`{flux_lsf1, sigma_lsf1, z_lsf1, peak_wave_lsf1_A}`: el maximo de z del barrido a UN ancho de plantilla
+    (`None` si ese ancho no esta en el barrido). Las claves dicen 1x porque es el unico ancho que se publica."""
+    vacio = {"flux_lsf1": None, "sigma_lsf1": None, "z_lsf1": None, "peak_wave_lsf1_A": None}
+    factores = [float(v) for v in scan["width_factors"]]
+    cual = [i for i, v in enumerate(factores) if np.isclose(v, float(factor))]
+    if not cual:
+        return vacio
+    z = np.asarray(scan["z"], dtype=np.float64)[cual[0]]
+    if not np.any(np.isfinite(z)):
+        return vacio
+    j = int(np.nanargmax(z))
+    return {
+        "flux_lsf1": float(scan["flux"][cual[0]][j]),
+        "sigma_lsf1": float(scan["sigma"][cual[0]][j]),
+        "z_lsf1": float(z[j]),
+        "peak_wave_lsf1_A": float(scan["centers_A"][j]),
+    }
+
+
 def _line_moments(wave, residual, center_A, fwhm_A):
     wave = np.asarray(wave, dtype=np.float64)
     resid = np.asarray(residual, dtype=np.float64)
@@ -376,7 +426,11 @@ def analyze_halpha_method(
     parametric_family="gumbel",
     parametric_n_boot=0,
     parametric_seed=None,
+    control_residuals=None,
 ):
+    """E1 en una línea. `control_residuals`, si se da, son los residuos de `_control_residuals` ya calculados para
+    ESTE producto, controles y ventana de continuo: no dependen de `rest_A`, y la T5 de E2 los reutiliza en sus diez
+    ventanas (la mediana corrida es ~80 % del tiempo de una llamada)."""
     product.validate()
     if str(product.header.get("WFRAME", "")).lower() not in {"barycentric", "topocentric"}:
         raise ValueError(f"Unknown wavelength frame for {method}: {product.header.get('WFRAME')!r}.")
@@ -384,13 +438,18 @@ def analyze_halpha_method(
     good = _good_detection_mask(product)
     expected = expected_line_center_A(rest_A, rv_sys_kms)
     centers = search_centers_A(wave, expected, search_half_width_kms, good)
-    error = np.asarray((product.extra_columns or {}).get("flux_err_total", product.flux_err), dtype=np.float64)
+    error, error_column = matched_filter_error(product)
     object_resid = _object_residual(product)
     object_scan = matched_filter_scan(wave, object_resid, error, centers, lsf_fwhm_A, width_factors, good)
     maximum = _scan_maximum(object_scan)
     if maximum is None:
         raise ValueError(f"No finite matched-filter value for {method}.")
-    control_resid = _control_residuals(wave, controls, good, continuum_window_A=continuum_window_A)
+    if control_residuals is None:
+        control_resid = _control_residuals(wave, controls, good, continuum_window_A=continuum_window_A)
+    else:
+        control_resid = np.asarray(control_residuals, dtype=np.float64)
+        if control_resid.shape != np.shape(controls):
+            raise ValueError(f"control_residuals shape {control_resid.shape} != controls {np.shape(controls)}")
     control_scans = []
     null_maxima = []
     for control in control_resid:
@@ -438,6 +497,7 @@ def analyze_halpha_method(
         "parametric_fap_ks_p": _finite_or_none(parametrica["ks_p"]),
         "parametric_fap_extrapolation_sd": _finite_or_none(parametrica["extrapolation_sd"]),
     }
+    row.update(_scan_maximum_at_factor(object_scan, 1.0))
     row["_parametric"] = parametrica
     return H01MethodResult(
         method=method,
@@ -684,6 +744,8 @@ def compute_stage_h01_products(config, paths=None) -> StageH01Product:
             "lsf_fwhm_A": float(lsf_fwhm),
             "lsf_source": lsf_source,
             "width_factors": [float(v) for v in cfg.get("h01_template_width_factors", DEFAULT_TEMPLATE_WIDTH_FACTORS)],
+            # con que error se pesa el filtro (objeto y controles), por metodo; ver MATCHED_FILTER_ERROR_COLUMN
+            "error_column_by_method": {method: matched_filter_error(products[method])[1] for method in products},
         },
         "faps": {row["method"]: row["global_empirical_fap"] for row in rows},
         "verdict": verdict,

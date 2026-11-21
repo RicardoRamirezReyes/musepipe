@@ -207,13 +207,18 @@ def compute_stage_g3_accretion(cfg, paths):
             continue
         status = r["status"]
         # Una linea no detectada da una cota: para Halpha, el limite superior de E3 (el del paper);
-        # para las demas, el 5 sigma de integracion directa de G2. Una deteccion, su flujo directo.
+        # para las demas, el 5 sigma de integracion directa de G2. Una deteccion, el flujo del ajuste gaussiano
+        # de anchura libre convolucionado con la LSF (decision del autor del 2026-11-20, auditoria T1): el
+        # filtro de 1x LSF pierde ~16 % en una linea algo resuelta y la integracion directa depende de las
+        # ventanas del continuo. Sin ajuste (una tabla anterior, o el ajuste fallo), la directa, y se dice.
         if status in ("upper_limit", "marginal") and name == "Halpha" and limite_e3 is not None:
             flux_val, fuente = limite_e3, "E3 99% upper limit (spec E3 v2)"
         elif status in ("upper_limit", "marginal"):
             flux_val, fuente = f(r["flux_upper_limit_5sigma"]), "G2 5-sigma direct integration"
+        elif np.isfinite(f(r.get("flux_fit", ""))) and f(r.get("flux_fit", "")) > 0:
+            flux_val, fuente = f(r["flux_fit"]), "G2 Gaussian fit (free width convolved with the LSF)"
         else:
-            flux_val, fuente = f(r["flux_direct"]), "G2 direct integration"
+            flux_val, fuente = f(r["flux_direct"]), "G2 direct integration (no profile fit)"
         if not np.isfinite(flux_val) or flux_val <= 0:
             continue
         a_lam = float(ext.a_lambda_over_av(f(r["rest_A"])))

@@ -1842,6 +1842,29 @@ def write_stage_x10_products(product: StageX10Product, config, paths):
     }
 
 
+def require_fresh_g1(cfg, paths):
+    """D1 no corre sin un G1 de esta pasada, salvo que el run declare sus pares primarios.
+
+    D1 lee de G1 los pares de métodos validados y la correlación de los canales; sin G1, `load_g1_inputs` caía
+    en silencio a n_eff/n = 1 y a un solo par primario, y D2 comparaba el método canónico con otro. Pasó en los
+    tres runs nuevos de noviembre de 2026 (D1 corría antes que G1 en `scripts/rerun_chain.py`), y en septiembre
+    dos veces más con rc = 0. Un G1 más viejo que la tabla de throughput de E4 es de otra pasada: tampoco vale.
+    Solo se mira en la ruta de ejecución (`run_stage_x10`); `compute_stage_x10_products` conserva su respaldo
+    para quien lo llame a propósito.
+    """
+    if str(cfg.get("x10_primary_pairs", "from_g1")) != "from_g1":
+        return
+    g1 = Path(paths["stage_g1_qc_json"])
+    if not g1.exists():
+        raise RuntimeError(
+            f"D1 needs this run's G1 ({g1.name}) for the validated method pairs and the channel correlation; run "
+            "E4 and G1 first (scripts/rerun_chain.py orders them before D1), or declare x10_primary_pairs.")
+    e4_table = Path(paths["paths"].table_dir) / "injection_throughput_by_method.csv"
+    if e4_table.exists() and g1.stat().st_mtime < e4_table.stat().st_mtime:
+        raise RuntimeError(
+            f"{g1.name} is older than E4's {e4_table.name}: it belongs to another pass. Run G1 again before D1.")
+
+
 def run_stage_x10(run_id=None, *, project_root=None, overrides=None, allow_run_id_mismatch=False):
     cfg = stage_x10_config_from_run(
         run_id,
@@ -1850,6 +1873,7 @@ def run_stage_x10(run_id=None, *, project_root=None, overrides=None, allow_run_i
         allow_run_id_mismatch=allow_run_id_mismatch,
     )
     paths = stage_x10_paths(cfg["run_id"], project_root=cfg.get("project_root"))
+    require_fresh_g1(cfg, paths)
     product = compute_stage_x10_products(cfg, paths)
     written = write_stage_x10_products(product, cfg, paths)
     return {"config": cfg, "paths": paths, "qc": written["qc"], "written": written}

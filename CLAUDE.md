@@ -53,7 +53,8 @@ historical run only.
 
 Stages are lettered blocks, each with a frozen spec in `docs/spec_<ID>_codex_*.md` (read
 the highest version — today `spec_A3_v3_*`, `spec_C1_v2_*`, `spec_C4_v2_*`, `spec_D1_v4_*`,
-`spec_E1_v2_*`, `spec_E2_v2_*`, `spec_E3_v2_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v4_*`)
+`spec_E1_v2_*`, `spec_E2_v3_*`, `spec_E3_v3_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v5_*` (which
+amends v4); E2 v3, E3 v3 and G2 v5 come from the audit of 2026-11-18, `docs/2026-11-20_recorrida_auditoria.md`)
 and a JSON QC product under `runs/<RUN>/stages/`:
 
 - **A1–A4** reduction: esorex raw reduction → ZAP sky decision → telluric → cube QC (M1–M5).
@@ -274,7 +275,10 @@ So that a new test does not scatter (structure audit, `docs/2026-10-29_auditoria
 
 - **Noise**: never use the cube's `STAT` extension directly as σ, and never assume
   neighbouring pixels or channels are independent. In the two paper runs STAT underestimates
-  aperture noise 7–8× per spaxel; spatial inflation is ~5.5× (3×3) / ~19× (5×5); spectral
+  aperture noise 7–8× per spaxel; spatial inflation from resampling is ~1.7× (3×3) / ~1.8× (5×5),
+  measured on differences of adjacent channels (G1 measures it that way since the audit of 2026-11-18;
+  a G1 QC without `spatial_inflation_method` took it on a median continuum image — 5.5× / 19× — and
+  measured the halo, not the noise: do not use it); spectral
   n_eff/n is 0.73 (ROXs 12 b) and 0.67 (ROXs 42B b) with C4 v2 (`decoupled_c0`). It was 0.38
   in 42B b with the shared plane, whose pedestal correlated the channels: n_eff/n is a property
   of the extraction, not only of the cube. σ is always
