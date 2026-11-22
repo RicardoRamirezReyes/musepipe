@@ -46,9 +46,10 @@ max(F, 0)); EW_lim = F_lim / cont. Con la η del suavizado a R = 500, `F_lim3_su
 relaciones de Alcalá et al. (2017, Tabla B.1) de Paβ y Brγ (`ALCALA17_IR`, abajo, con su fila) y de Hα (la de
 `otras_lineas_lacc.ALCALA17`, comprobada contra la que declara el run). Entradas, de los productos:
 
-- el flujo de Hα: en la detección, la integración directa de G2 (`flux_direct`, la que usa G3 para L_acc); en el
-  límite, el `f_lim_observed` al 99 % de E3 en el método canónico (`paper_figures._entrada_extincion`, la misma
-  regla que la figura de la extinción y `disco_cotas.py`);
+- el flujo de Hα: en la detección, el que usa G3 para L_acc (`paper_figures.flujo_halpha_de_g3`: el ajuste
+  gaussiano de G2, `flux_fit`, desde el 2026-11-20; la integración directa antes); en el límite, el
+  `f_lim_observed` al 99 % de E3 en el método canónico (`paper_figures._entrada_extincion`, la misma regla que la
+  figura de la extinción y `disco_cotas.py`);
 - A_V adoptada, distancia y ley de extinción del config (`h03_av`, `h03_distance_pc`, `h03_extinction_law`,
   `h03_rv_extinction`); L_bol de `targets/<slug>.json` → `fisica.log_lbol`;
 - las A_V de la lectura alternativa: la adoptada, la fija intermedia `AV_INTERMEDIA` (3.0 mag, la de las cadenas
@@ -710,9 +711,7 @@ def entradas_objeto(obj, *, f_halpha=None, avs=None, cadenas=None):
         avs = sorted(set(avs))
     F = float(e["f_obs"]) if f_halpha is None else float(f_halpha)
     return dict(slug=obj.slug, nombre=obj.nombre, run=obj.run_id, cfg=cfg, ext=ext, perfil=perfil,
-                f_halpha=F, f_halpha_fuente=("argumento" if f_halpha is not None else
-                                             ("E3 f_lim_observed (99 %, método canónico)" if e["limite"]
-                                              else "G2 flux_direct (integración directa, la de G3)")),
+                f_halpha=F, f_halpha_fuente=("argumento" if f_halpha is not None else e["f_obs_fuente"]),
                 limite=bool(e["limite"]), av_adoptada=av0, avs=[float(a) for a in avs], av_prior=prior,
                 distancia_pc=float(cfg["h03_distance_pc"]), log_lbol=fis.get("log_lbol"),
                 lacc_g3=float(obj.qc("stage_g3_qc.json")["combined_accretion"]["l_acc_lsun"]))
