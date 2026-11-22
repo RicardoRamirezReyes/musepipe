@@ -157,8 +157,9 @@ def _read_g2(path):
 def limite_halpha_de_e3(h03_qc, flux_unit):
     """El limite superior de Halpha que publica E3 (metodo canonico), en la unidad de G2, o None.
 
-    Spec E3 v2: lo medido + 2.33 sigma, al 99 %, corregido por throughput. Es el limite que cita el
-    paper. G3 usaba para una linea no detectada el 5 sigma de integracion directa de G2, y el run de
+    Spec E3 v2 y v3: lo medido + 2.33 sigma (sigma = max(formal, controles) desde la v3), al 99 %,
+    corregido por throughput. Es el limite que cita el paper. G3 usaba para una linea no detectada el
+    5 sigma de integracion directa de G2, y el run de
     ROXs 42B b publicaba asi dos limites de Mdot: 5.2e-14 en E3 y 1.1e-13 aqui (auditoria del
     2026-10-20). Una deteccion (E3 `sensitivity`) no tiene limite: devuelve None.
     """
@@ -212,7 +213,7 @@ def compute_stage_g3_accretion(cfg, paths):
         # filtro de 1x LSF pierde ~16 % en una linea algo resuelta y la integracion directa depende de las
         # ventanas del continuo. Sin ajuste (una tabla anterior, o el ajuste fallo), la directa, y se dice.
         if status in ("upper_limit", "marginal") and name == "Halpha" and limite_e3 is not None:
-            flux_val, fuente = limite_e3, "E3 99% upper limit (spec E3 v2)"
+            flux_val, fuente = limite_e3, "E3 99% upper limit (spec E3 v3)"
         elif status in ("upper_limit", "marginal"):
             flux_val, fuente = f(r["flux_upper_limit_5sigma"]), "G2 5-sigma direct integration"
         elif np.isfinite(f(r.get("flux_fit", ""))) and f(r.get("flux_fit", "")) > 0:
