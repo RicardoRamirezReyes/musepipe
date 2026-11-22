@@ -58,9 +58,9 @@ class T5ControlesTests(unittest.TestCase):
 
 
 class ReglaDeVentanasTests(unittest.TestCase):
-    def test_the_rule_gives_the_ten_windows_of_the_audit(self):
-        self.assertEqual(placebo_centers_A(),
-                         [6100.0, 6125.0, 6825.0, 7000.0, 7025.0, 7450.0, 7475.0, 7500.0, 7525.0, 7550.0])
+    def test_the_rule_gives_the_windows_of_spec_v4(self):
+        # spec E2 v4: con las bandas moleculares verificadas quedan dos (la v3, con la lista de memoria, daba diez)
+        self.assertEqual(placebo_centers_A(), [6100.0, 6125.0])
         self.assertEqual(len(placebo_centers_A(molecular=False)), 22)
 
     def test_why_the_old_centers_go(self):
@@ -88,8 +88,8 @@ def producto(method, wave, flux):
 
 class T5ObjetoNoBloqueaTests(unittest.TestCase):
     def test_a_feature_in_the_object_is_a_diagnostic_not_a_failure(self):
-        wave = np.arange(6900.0, 7100.0, 1.25)  # cubre dos ventanas de la regla (7000 y 7025): las demás se saltan
-        flux = 40.0 * gaussian_flux_template(wave, 7000.0, 2.5)  # un rasgo fuerte en una ventana permitida
+        wave = np.arange(6040.0, 6200.0, 1.25)  # cubre las dos ventanas de la regla (6100 y 6125, spec E2 v4)
+        flux = 40.0 * gaussian_flux_template(wave, 6100.0, 2.5)  # un rasgo fuerte en una ventana permitida
         rng = np.random.default_rng(3)
         with tempfile.TemporaryDirectory() as tmp:
             paths = stage_h02_paths("synthetic_t5", project_root=Path(tmp))
@@ -108,8 +108,8 @@ class T5ObjetoNoBloqueaTests(unittest.TestCase):
         self.assertEqual(t5["status"], "pass")
         self.assertTrue(t5["any_above_threshold"])
         self.assertEqual(t5["object_diagnostic_status"], "fail")
-        en_7000 = [r for r in t5["rows"] if r.get("center_A") == 7000.0 and r["status"] == "ran"]
-        self.assertEqual(len(en_7000), len(METHOD_ORDER))
+        en_6100 = [r for r in t5["rows"] if r.get("center_A") == 6100.0 and r["status"] == "ran"]
+        self.assertEqual(len(en_6100), len(METHOD_ORDER))
         self.assertEqual(t5["controls"]["by_method"]["psffit"]["n_trials"], 66)
 
 
