@@ -53,8 +53,9 @@ historical run only.
 
 Stages are lettered blocks, each with a frozen spec in `docs/spec_<ID>_codex_*.md` (read
 the highest version — today `spec_A3_v3_*`, `spec_C1_v2_*`, `spec_C4_v2_*`, `spec_D1_v4_*`,
-`spec_E1_v2_*`, `spec_E2_v3_*`, `spec_E3_v3_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v5_*` (which
-amends v4); E2 v3, E3 v3 and G2 v5 come from the audit of 2026-11-18, `docs/2026-11-20_recorrida_auditoria.md`)
+`spec_E1_v2_*`, `spec_E2_v4_*` (which amends v3), `spec_E3_v3_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v5_*`
+(which amends v4); E2 v3, E3 v3 and G2 v5 come from the audit of 2026-11-18, `docs/2026-11-20_recorrida_auditoria.md`;
+E2 v4 replaces T5's molecular-band list, written from memory, with one verified against the sources (2026-11-22))
 and a JSON QC product under `runs/<RUN>/stages/`:
 
 - **A1–A4** reduction: esorex raw reduction → ZAP sky decision → telluric → cube QC (M1–M5).
