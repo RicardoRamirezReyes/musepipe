@@ -71,6 +71,7 @@ TABLE_FIELDS = [
     "f_measured_source",
     "z_limit",
     "f_stat_threshold_99",
+    "threshold_sigma",
     "sigma_h01_table",
     "sigma_table_vs_recomputed_pct",
     "sigma_formal",
@@ -916,19 +917,27 @@ def limit_conversion_chain(
     alt_scatter_dex=None,
     measured_flux=None,
     z_cl=None,
+    threshold_sigma=None,
 ):
     # Sin `measured_flux` el limite es el umbral de deteccion (z_umbral * sigma); con el,
     # el limite superior unilateral max(F_medido, 0) + z_CL * sigma (spec E3 v2, §3.1).
     # El 5 sigma extrapolado sigue siendo un umbral: es la sensibilidad que citan los
     # sondeos que dan «limites a 5 sigma».
-    f_threshold = float(z_threshold) * float(matched_sigma)
+    # Los dos umbrales salen de la cola de los maximos de los controles, que E1 barre con el
+    # vector de error del OBJETO: z_umbral y z_5sigma estan en unidades de la sigma formal y
+    # ya llevan el exceso de dispersion de los controles. Su flujo es z * sigma_formal
+    # (`threshold_sigma`; spec E3 v3, §2.1, 2026-11-22): multiplicarlos por la sigma del limite
+    # (max(formal, controles), §2) contaba ese exceso dos veces. z_CL, en cambio, es el cuantil
+    # gaussiano y va con la sigma del limite. Sin `threshold_sigma`, la del limite.
+    sigma_umbral = float(matched_sigma if threshold_sigma is None else threshold_sigma)
+    f_threshold = float(z_threshold) * sigma_umbral
     if measured_flux is None:
         f_stat = f_threshold
     else:
         if z_cl is None:
             raise ValueError("measured_flux needs z_cl (the one-sided z of the confidence level).")
         f_stat = max(float(measured_flux), 0.0) + float(z_cl) * float(matched_sigma)
-    f_stat_5sigma = float(z_5sigma_extrap) * float(matched_sigma)
+    f_stat_5sigma = float(z_5sigma_extrap) * sigma_umbral
     f_obs = f_stat / float(throughput)
     f_obs_5sigma = f_stat_5sigma / float(throughput)
     throughput_frac = 0.0 if float(throughput) == 0 else float(throughput_err) / float(throughput)
@@ -966,6 +975,7 @@ def limit_conversion_chain(
     return {
         "f_stat_99": f_stat,
         "f_stat_threshold_99": f_threshold,
+        "threshold_sigma": sigma_umbral,
         "z_limit": f_stat / float(matched_sigma) if float(matched_sigma) > 0 else np.nan,
         "f_stat_5sigma_extrap": f_stat_5sigma,
         "f_lim_observed": f_obs,
@@ -1250,6 +1260,18 @@ def _intermethod_scatter_pct(rows):
     return float(100.0 * np.nanstd(arr, ddof=1) / med)
 
 
+def threshold_sigma_from_payload(sigma_payload):
+    """La σ del umbral de detección (spec E3 v3, §2.1): la formal si el payload la guarda, si no la del límite.
+
+    La regla `SIGMA_RULE` guarda la formal en `sigma_formal` antes de quedarse con la mayor; sin ella (el knob
+    `h03_matched_sigma_by_method`, el respaldo desde la tabla de E1) la σ del límite ya es la del umbral.
+    """
+    formal = sigma_payload.get("sigma_formal")
+    if formal is None or formal == "":
+        return float(sigma_payload["matched_sigma"])
+    return float(formal)
+
+
 def _row_from_limits(
     *,
     method,
@@ -1288,6 +1310,7 @@ def _row_from_limits(
         alt_lacc_slope=(physical.get("lacc_aoyama21") or {}).get("a"),
         alt_lacc_intercept=(physical.get("lacc_aoyama21") or {}).get("b"),
         alt_scatter_dex=(physical.get("lacc_aoyama21") or {}).get("scatter_dex"),
+        threshold_sigma=threshold_sigma_from_payload(sigma_payload),
     )
     row = {
         "row_kind": row_kind,
@@ -1527,7 +1550,10 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
             "z_cl": z_cl if limit_definition == "measured_plus_margin" else None,
             "formula": ("max(F_measured, 0) + z_cl * sigma, / throughput"
                         if limit_definition == "measured_plus_margin"
-                        else "z_threshold * sigma, / throughput (a sensitivity, not an upper limit)"),
+                        else "z_threshold * sigma_formal, / throughput (a sensitivity, not an upper limit)"),
+            "threshold_sigma": ("formal: z_threshold and z_5sigma come from the control maxima scanned with "
+                                "the object's error vector, so they are in units of the formal sigma "
+                                "(spec E3 v3, 2.1)"),
         },
         "limits": [
             {
@@ -1538,6 +1564,7 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 "z_measured": row["z_measured"],
                 "f_measured_source": row["f_measured_source"],
                 "f_stat_threshold_99": row["f_stat_threshold_99"],
+                "threshold_sigma": row["threshold_sigma"],
                 "f_stat_99": row["f_stat_99"],
                 "f_stat_5sigma_extrap": row["f_stat_5sigma_extrap"],
                 "throughput": row["throughput"],
@@ -1736,6 +1763,7 @@ __all__ = [
     "stage_h03_paths",
     "tail_limit_summary",
     "template_width_label",
+    "threshold_sigma_from_payload",
     "validate_prerequisites",
     "write_stage_h03_products",
 ]

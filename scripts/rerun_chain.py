@@ -56,6 +56,13 @@ PY = sys.executable
 CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("C1", (PY, "-m", "musepipe.stages.stage_e01_psf", "--run-id", "{run}"),
      "stages/stage_e01_qc.json"),
+    # C1b justo despues de C1: resta la PSF de cada exposicion con el modelo que C1
+    # acaba de ajustar, y C3 (`optimal_psfsub`) consume su cubo si existe. Faltaba
+    # aqui, y re-correr desde C1 dejaba a C3 sobre el cubo de la PSF VIEJA (el lote
+    # de la re-corrida del 2026-11-21 la corrio aparte por eso). Es opcional en el
+    # registro: solo corre en los runs que la tienen (`APLICA`).
+    ("C1b", (PY, "-m", "musepipe.stages.stage_e01b_perobs_subtract", "--run-id", "{run}"),
+     "stages/stage_e01b_qc.json"),
     ("04b", (PY, "-m", "musepipe.stages.stage04b_local_surface", "--run-id", "{run}"),
      "stages/stage04b_qc.json"),
     ("C2", (PY, "-m", "musepipe.stages.stage_x01_aperture", "--run-id", "{run}"),
@@ -122,6 +129,30 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 IDS = tuple(etapa for etapa, _cmd, _qc in CADENA)
+
+
+def no_aplica_c1b(run_dir: Path) -> str | None:
+    """`None` si C1b toca en este run; si no, el motivo para no correrla.
+
+    Toca si el run ya la tiene (su QC o su cubo en `stages/`) y C3 usa ese cubo
+    (`x02_psfsub_per_observation`, por defecto verdadero). Un run que nunca la tuvo
+    no la estrena aqui: C3 resta sobre el combinado y ya lo declara en su QC.
+    """
+    stages = run_dir / "stages"
+    if not ((stages / "stage_e01b_qc.json").exists() or (stages / "cube_psfsub_perobs.fits").exists()):
+        return "el run no tiene C1b (ni su QC ni stages/cube_psfsub_perobs.fits)"
+    try:
+        cfg = json.loads((run_dir / "config" / "config.json").read_text(encoding="utf-8")).get("config", {})
+    except (OSError, ValueError):
+        cfg = {}
+    if cfg.get("x02_psfsub_per_observation", True) is False:
+        return "C3 no usa el cubo de C1b (x02_psfsub_per_observation = false)"
+    return None
+
+
+#: Etapas opcionales del registro: etapa -> funcion(run_dir) que da el motivo para no
+#: correrla, o None si toca. Una etapa que no toca queda en la bitacora como `no_aplica`.
+APLICA = {"C1b": no_aplica_c1b}
 
 
 def qc_del_registro(etapa: str) -> tuple[str, ...]:
@@ -276,13 +307,14 @@ def main(argv=None) -> int:
         print(f"  --saltar-hechos: {len(ya)} ya en la bitácora ({', '.join(ya) or '-'})", flush=True)
     if args.dry_run:
         for etapa, cmd, qc in sel:
-            marca = "SALTA " if etapa in hechas else "      "
+            no_aplica = APLICA[etapa](run_dir) if etapa in APLICA else None
+            marca = "NO APL" if no_aplica else "SALTA " if etapa in hechas else "      "
             print(f"  {marca}{etapa:4s} {qc:52s} {' '.join(cmd).replace('{run}', args.run_id)[:70]}")
         print("\n--dry-run: no se ha lanzado nada.")
         return 0
 
     logs.mkdir(parents=True, exist_ok=True)
-    nuevas, t_total, fallos, saltadas = [], time.time(), 0, 0
+    nuevas, t_total, fallos, saltadas, no_aplican = [], time.time(), 0, 0, 0
 
     def guarda():
         """La bitacora, con lo previo delante: se acumula, no se pisa."""
@@ -294,6 +326,14 @@ def main(argv=None) -> int:
         if parar.exists():
             print(f"{parar.name} presente: parada limpia antes de {etapa}.", flush=True)
             break
+        no_aplica = APLICA[etapa](run_dir) if etapa in APLICA else None
+        if no_aplica:
+            no_aplican += 1
+            nuevas.append({"etapa": etapa, "rc": 0, "segundos": 0.0, "qc_reescrito": False,
+                           "qc": qc_rel, "no_aplica": no_aplica})
+            print(f"  {etapa:4s} NO APLICA      -   {no_aplica}", flush=True)
+            guarda()
+            continue
         if etapa in hechas:
             saltadas += 1
             nuevas.append({"etapa": etapa, "rc": 0, "segundos": 0.0,
@@ -326,9 +366,9 @@ def main(argv=None) -> int:
             print("      " + proc.stderr.strip().splitlines()[-1][:200], flush=True)
         guarda()
 
-    corridas = [f for f in nuevas if not f.get("saltada")]
+    corridas = [f for f in nuevas if not f.get("saltada") and not f.get("no_aplica")]
     ok = sum(1 for f in corridas if f["rc"] == 0)
-    extra = f"; {saltadas} saltadas" if saltadas else ""
+    extra = (f"; {saltadas} saltadas" if saltadas else "") + (f"; {no_aplican} no aplican" if no_aplican else "")
     print(f"\ntotal {time.time() - t_total:.0f}s; {ok} de {len(corridas)} con rc=0{extra}"
           f"  ·  bitácora en {logs / 'rerun_log.json'}", flush=True)
     return 1 if fallos else 0

@@ -1589,12 +1589,37 @@ def _cadena_mdot(phys, f_obs_cgs, av):
     return lha, lacc, mdot
 
 
+def flujo_halpha_de_g3(obj: Objeto, linea: dict) -> tuple[float, str]:
+    """El flujo de Halpha con el que G3 calcula L_acc en una deteccion (unidad de G2) y su fuente.
+
+    Lo dice el QC de G3 (`halpha_flux_source`): desde el 2026-11-20 (decision del autor,
+    auditoria T1) el ajuste gaussiano de G2 (`flux_fit`); antes, y si G2 no trae ajuste, la
+    integracion directa (`flux_direct`). Se lee del QC y no se supone, para que la curva de Mdot
+    caiga sobre el numero publicado con cualquier G3; sin la clave en el QC, la regla de G3.
+    Hasta el 2026-11-22 este script leia siempre `flux_direct` (lectura de la re-corrida, §5.3).
+    """
+    declarado = str((obj.qc("stage_g3_qc.json") or {}).get("halpha_flux_source") or "")
+    try:
+        ajuste = float(linea.get("flux_fit", "nan"))
+    except (TypeError, ValueError):
+        ajuste = float("nan")
+    if declarado.startswith("G2 Gaussian fit"):
+        return float(linea["flux_fit"]), "G2 flux_fit (Gaussian fit, the flux of G3)"
+    if declarado.startswith("G2 direct integration"):
+        return float(linea["flux_direct"]), "G2 flux_direct (direct integration, the flux of this G3)"
+    if declarado:
+        raise SystemExit(f"{obj.nombre}: G3 declara una fuente de Halpha que no es de G2: {declarado!r}")
+    if np.isfinite(ajuste) and ajuste > 0:
+        return ajuste, "G2 flux_fit (Gaussian fit; G3 QC without halpha_flux_source)"
+    return float(linea["flux_direct"]), "G2 flux_direct (no fit; G3 QC without halpha_flux_source)"
+
+
 def _entrada_extincion(obj: Objeto) -> dict:
     """Flujo observado y Mdot publicado del objeto, con su naturaleza.
 
-    Deteccion: el flujo que consume G3 (`flux_direct` de la tabla de lineas de
-    G2) y su `mdot_p50_msun_yr`, que es la MEDIANA del Monte Carlo -- por eso el
-    anclaje le da holgura y al limite no.
+    Deteccion: el flujo que consume G3 (`flujo_halpha_de_g3`: el ajuste gaussiano de
+    G2 desde el 2026-11-20) y su `mdot_p50_msun_yr`, que es la MEDIANA del Monte Carlo
+    -- por eso el anclaje le da holgura y al limite no.
     Limite: el `f_lim_observed` de E3 en el metodo canonico y su `mdot`, que es
     valor puntual y tiene que caer exacto.
     """
@@ -1613,22 +1638,22 @@ def _entrada_extincion(obj: Objeto) -> dict:
     propio = _mdot_de_este_trabajo(obj)
     if not propio["limite"]:
         mdot_pub = propio["mdot"]
-        # DOS flujos, a proposito. `f_obs` es el que consume G3 (integracion
-        # directa de G2) y es el unico con el que la curva de Mdot cae sobre el
-        # numero publicado. `f_mf` es el del filtro adaptado de E1, que es el
+        # DOS flujos, a proposito. `f_obs` es el que consume G3 (el que declara
+        # su QC) y es el unico con el que la curva de Mdot cae sobre el numero
+        # publicado. `f_mf` es el del filtro adaptado de E1, que es el
         # estimador con el que se mide el LIMITE del otro objeto: comparar
-        # contrastes exige el mismo estimador en los dos lados, y los dos
-        # difieren un 26 % en este objeto.
+        # contrastes exige el mismo estimador en los dos lados.
         linea = next(r for r in obj.filas("g2_line_measurements.csv") if r["name"] == "Halpha")
         det = next(r for r in obj.filas("halpha_detection_by_method.csv")
                    if r["method"] == canonico)
-        return {"phys": phys, "f_obs": float(linea["flux_direct"]) * escala,
+        f_g3, fuente = flujo_halpha_de_g3(obj, linea)
+        return {"phys": phys, "f_obs": f_g3 * escala, "f_obs_fuente": fuente,
                 "f_mf": float(det["matched_flux"]) * escala,
                 "mdot_pub": float(mdot_pub), "limite": False, "tol": 0.05}
     fila = next(L for L in h03["limits"] if L["method"] == canonico)
     f_lim = float(fila["f_lim_observed"])
-    return {"phys": phys, "f_obs": f_lim, "f_mf": f_lim,
-            "mdot_pub": float(fila["mdot"]), "limite": True, "tol": 1e-6}
+    return {"phys": phys, "f_obs": f_lim, "f_obs_fuente": "E3 f_lim_observed (99 %, canonical method)",
+            "f_mf": f_lim, "mdot_pub": float(fila["mdot"]), "limite": True, "tol": 1e-6}
 
 
 def extinction(objetos, out: Path, av_max=6.0, dav_max=3.0):
