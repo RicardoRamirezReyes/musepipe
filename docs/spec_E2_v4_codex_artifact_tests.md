@@ -83,7 +83,7 @@ violeta y el TiO y el VO al rojo; una cabeza al violeta excluye hacia el azul; �
 A–X y el VO son canales; las siete cabezas de TiO de la v3 siguen a menos de 0.6 Å de una verificada; la regla da 6100
 y 6125 Å (y 22 sin el punto 4); 7025 sale por el CaH; el QC lleva la regla entera.
 
-De `tests/test_h02_t5_controles.py`, dos tests fijaban la v3 y cambian con el «sí» del autor:
-`test_the_rule_gives_the_ten_windows_of_the_audit` (las diez ventanas) y
+De `tests/test_h02_t5_controles.py`, dos tests fijaban la v3 y cambiaron con el «sí» del autor (2026-11-22, uno por
+cambio): `test_the_rule_gives_the_ten_windows_of_the_audit` → `test_the_rule_gives_the_windows_of_spec_v4` (6100 y 6125) y
 `test_a_feature_in_the_object_is_a_diagnostic_not_a_failure` (un espectro sintético de 6900–7100 Å, cuyas ventanas 7000
-y 7025 ya no existen). `test_why_the_old_centers_go` pasa sin cambios.
+y 7025 ya no existen; ahora 6040–6200 Å con el rasgo en 6100). `test_why_the_old_centers_go` pasa sin cambios.
