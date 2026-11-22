@@ -43,6 +43,29 @@ Efecto en ROXs 42B b (10⁻¹⁸, con la cadena de antes): límites 6.37 / 7.47 
 6.37 / 7.47 / 5.38 / **5.30** / 4.50 / 4.40 impresos; el canónico (psffit) no se mueve. Dispersión entre métodos
 22.0 % → 17.3 %.
 
+### 2.1 · El umbral de detección va con la σ formal (enmienda del 2026-11-22)
+
+El máximo vale para el límite `(max(F, 0) + z_CL · σ)`: z_CL = 2.326 es el cuantil gaussiano y no sabe nada de los
+controles. El **umbral** no: `z_umbral` (y `z_5sigma_extrap`) salen de la cola de los máximos de los controles, que
+E1 barre con el vector de error del **objeto** (`matched_filter_error`), así que están en unidades de la σ formal y
+ya llevan el exceso de dispersión de los controles. `z_umbral · max(formal, controles)` lo contaba dos veces: en el
+psffit de ROXs 12 b (una detección, donde el umbral es lo que E3 publica como sensibilidad) el umbral pasaba de
+3.75 a 5.15 × 10⁻¹⁸, ×1.37 = σ_controles / σ_formal (lectura de la re-corrida, `~/muse_sesion_20261122/lectura/LECTURA.md`
+§5.1; el defecto era del código de esta v3).
+
+- `limit_conversion_chain(..., threshold_sigma=...)`: `f_stat_threshold_99 = z_umbral · threshold_sigma` y
+  `f_stat_5sigma_extrap = z_5σ · threshold_sigma`; sin `threshold_sigma`, la σ del límite (lo de antes).
+- `threshold_sigma_from_payload`: la `sigma_formal` que guarda `SIGMA_RULE`; sin ella (knob, respaldo desde la tabla
+  de E1), la σ del límite, que ya es la del umbral.
+- Tabla y QC: columna nueva `threshold_sigma`; `limit_definition.threshold_sigma` lo dice y la fórmula del umbral
+  pasa a `z_threshold * sigma_formal`.
+- El S/N al que se interpola el throughput no cambia (`z_umbral` en el umbral; `(max(F, 0) + z_CL σ) / σ` en el
+  límite).
+
+Efecto (runs re-corridos del 2026-11-21): el límite citable de ROXs 42B b (`measured_plus_margin`) no se mueve; sus
+umbrales, 3.49–4.86 × 10⁻¹⁸ (dispersión 10.5 %). ROXs 12 b: umbrales 3.75–4.40 × 10⁻¹⁸ (5.8 %), contra
+5.1 × 10⁻¹⁸ en psffit y 8.5 % con el defecto. Ningún veredicto cambia.
+
 ## 3 · El error del throughput: el término de PSF de su método, sin contar dos veces
 
 - **E4** publica, además del escalar de hoy (`throughput.psf_perturbation_pct`, la mediana de los seis), un
@@ -59,6 +82,7 @@ Efecto en ROXs 42B b (10⁻¹⁸, con la cadena de antes): límites 6.37 / 7.47 
 ## 4 · Verificaciones
 
 Tests nuevos: `test_filtro_pesa_con_error_estadistico.py` (§1), `test_h03_sigma_max_controles.py` (§2),
+`test_h03_umbral_sigma_formal.py` (§2.1),
 `test_throughput_psf_por_metodo.py` (§3), `test_h03_paths_seis_metodos.py` (los productos de sgf y lpm en
 `stage_h03_paths`, que faltaban). Los tests de la v1/v2 (`test_h03_chain.py`, `test_h03_matched_sigma_source.py`,
 `test_h03_tail.py`, `test_injection_regression.py`, `test_h04_injection_psf.py`) pasan sin cambios.
