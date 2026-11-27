@@ -49,7 +49,9 @@ from ..psf import (
     companion_ring_metric,
     corner_background,
     encircled_energy,
+    evaluate_psf_model,
     source_mask,
+    unmasked_psf_fraction,
 )
 from ..reduction.stream_combine import _aligned_chunk
 from ..reduction.telluric import wavelength_axis_from_header
@@ -181,29 +183,43 @@ def _positions_in_window(npix, positions_yx, frame_shape):
     return center, moved
 
 
-def _flux_norm_table(images, waves, center_yx, norm_radius, exclude_mask):
+def _flux_norm_table(images, waves, center_yx, norm_radius, exclude_mask, model_doc=None):
     """`F(≤norm_radius)` de la estrella, bin a bin y MEDIDO SOBRE EL DATO.
 
     Es el peso con el que esta exposición entra en el combinado —una media
     pesada de brillo—, así que es también el peso de su PSF en la mezcla. Medirlo
     sobre el dato en vez de derivarlo del ajuste lo hace independiente de la
     forma que gane en esa exposición.
+
+    La suma se hace fuera de `exclude_mask` (compañero y fuente de campo), y lo que
+    la máscara tapa depende del ancho de la PSF de ESA exposición: sin corregirlo,
+    el peso de cada una sale bajo en una fracción distinta. En ROXs 42B (estrella de
+    campo a 16.1 px, máscara de 12 px) la máscara tapa el 4.6–18.6 % del disco según
+    la exposición, y los pesos relativos se movían hasta un 7.6 % (medido el
+    2026-11-25). Con `model_doc` (el modelo de PSF de esta exposición, normalizado
+    dentro de `norm_radius`), la suma se divide por la fracción del modelo que cae
+    fuera de la misma máscara, y el peso es el flujo de la estrella en el disco
+    entero. Sin máscara la fracción es 1 y el peso es el de siempre.
     """
 
     values = []
-    for image in images:
+    for wave, image in zip(waves, images):
         background = corner_background(image)
-        values.append(
-            float(
-                encircled_energy(
-                    image,
-                    center_yx,
-                    [float(norm_radius)],
-                    background=background,
-                    exclude_mask=exclude_mask,
-                )[0]
-            )
+        value = float(
+            encircled_energy(
+                image,
+                center_yx,
+                [float(norm_radius)],
+                background=background,
+                exclude_mask=exclude_mask,
+            )[0]
         )
+        if model_doc is not None and exclude_mask is not None:
+            yy, xx = np.indices(np.shape(image), dtype=np.float64)
+            psf = evaluate_psf_model(model_doc, float(wave),
+                                     yy - float(center_yx[0]), xx - float(center_yx[1]))
+            value /= unmasked_psf_fraction(psf, center_yx, float(norm_radius), exclude_mask)
+        values.append(value)
     return {"lambda_A": [float(w) for w in waves], "value": values}
 
 
@@ -374,7 +390,9 @@ def fit_one_observation(exposure, plan, cfg, positions_yx, frame_shape, *, force
         # el cociente nucleo/total del modelo sin que nada esté mal en el ajuste.
         backgrounds = [float(row["background"]) for row in moffat["rows"]]
 
-    flux_norm = _flux_norm_table(images, waves_ok, center, norm_radius, exclude)
+    # El peso, corregido por lo que la máscara tapa de ESTA PSF (el modelo de esta
+    # exposición, que es el que entra en la mezcla con este peso).
+    flux_norm = _flux_norm_table(images, waves_ok, center, norm_radius, exclude, model_doc=model)
     # La V4 de la spec, exposición a exposición: la cadena sólo la medía sobre el
     # combinado, y es la única comprobación de C1 que mira el núcleo.
     v4 = _encircled_energy_summary(images, models, backgrounds, center, exclude, cfg)
