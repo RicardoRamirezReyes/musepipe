@@ -435,6 +435,29 @@ def encircled_energy(image, center_yx, radii_px, *, background=0.0, exclude_mask
     )
 
 
+def unmasked_psf_fraction(psf_image, center_yx, radius_px, exclude_mask=None):
+    """Fracción de ``F(r <= radio)`` de una PSF que cae FUERA de ``exclude_mask``.
+
+    Es el factor que falta cuando el flujo de la estrella se mide sobre el dato con
+    una máscara (una fuente de campo dentro del radio) y se usa como la escala de
+    una PSF normalizada a 1 en el disco ENTERO: el dato enmascarado contiene
+    ``escala × fracción``, no ``escala``. Sin máscara, o si la máscara no toca el
+    disco, vale 1. Medido el 2026-11-25 en ROXs 42B (estrella de campo a 16 px de
+    la primaria, máscara de 15 px): la máscara de C1 tapa el 23–32 % del disco de
+    25 px y la de cada exposición (12 px) el 4.6–18.6 %, según el ancho de la PSF.
+    """
+
+    if exclude_mask is None:
+        return 1.0
+    total = encircled_energy(psf_image, center_yx, [radius_px])[0]
+    kept = encircled_energy(psf_image, center_yx, [radius_px], exclude_mask=exclude_mask)[0]
+    if not (np.isfinite(total) and np.isfinite(kept)) or total <= 0.0 or kept <= 0.0:
+        raise ValueError(
+            f"PSF sin flujo utilizable dentro de {float(radius_px):g} px "
+            f"(total {total!r}, fuera de la máscara {kept!r}).")
+    return float(kept / total)
+
+
 def core_to_norm_ratio(image, center_yx, *, norm_radius_px=25.0, box_half=1,
                        background=0.0, exclude_mask=None):
     """``F(r <= norm_radius) / F(caja)`` alrededor del centro.
@@ -1152,4 +1175,5 @@ __all__ = [
     "scaled_psf_model",
     "source_mask",
     "smooth_parameter",
+    "unmasked_psf_fraction",
 ]

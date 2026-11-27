@@ -713,7 +713,8 @@ def _run_psfao_branch(cfg, stage_dir, primary_yx, companion_yx, field_yx=None,
     }
 
 
-def _mixture_bin_models(mixture, waves_A, shape, primary_yx, fluxes, backgrounds):
+def _mixture_bin_models(mixture, waves_A, shape, primary_yx, fluxes, backgrounds, *,
+                        norm_radius_px, exclude_mask):
     """Un documento de PSF evaluado por bin, PUESTO A LA ESCALA DEL DATO.
 
     Sirve para cualquier forma, no sólo `mixture`: se usa también con el ajuste
@@ -725,9 +726,18 @@ def _mixture_bin_models(mixture, waves_A, shape, primary_yx, fluxes, backgrounds
     flujo de la estrella dentro de ese mismo radio, medido en el propio bin, más
     el fondo con el que se midió. Así el modelo entra en las dos métricas con la
     misma convención que los modelos analíticos de las dos ramas.
+
+    `fluxes` se miden con `exclude_mask` (la fuente de campo y el compañero), así
+    que son el flujo de la estrella FUERA de la máscara: la escala es ese flujo
+    dividido por la fracción de la PSF que cae fuera de la misma máscara. Sin esa
+    división el modelo salía a `1 − fracción tapada` de su escala: en ROXs 42B
+    (estrella de campo a 16 px, máscara de 15 px) a 0.68–0.77, y el residuo del
+    anillo de la mezcla publicado era 72.5 % donde, con las dos sumas bajo la
+    misma máscara, es 36 % (medido el 2026-11-25; auditoría del anillo). La V4 es
+    un cociente del propio modelo y no cambia.
     """
 
-    from ..psf import evaluate_psf_model
+    from ..psf import evaluate_psf_model, unmasked_psf_fraction
 
     yy, xx = np.indices(shape, dtype=np.float64)
     dy = yy - float(primary_yx[0])
@@ -735,7 +745,8 @@ def _mixture_bin_models(mixture, waves_A, shape, primary_yx, fluxes, backgrounds
     models = []
     for wave, flux, background in zip(waves_A, fluxes, backgrounds):
         psf = evaluate_psf_model(mixture, float(wave), dy, dx)
-        models.append(psf * float(flux) + float(background))
+        fraction = unmasked_psf_fraction(psf, primary_yx, float(norm_radius_px), exclude_mask)
+        models.append(psf * (float(flux) / fraction) + float(background))
     return models
 
 
@@ -823,8 +834,10 @@ def _per_observation_model(cfg, model_doc, chosen, images, rows, primary_yx, com
         )
         for image, background in zip(images, backgrounds)
     ]
+    norm_radius_px = float(cfg.get("psf_norm_radius_px", 25.0))
     mixture_models = _mixture_bin_models(
-        mixture, waves, images[0].shape, primary_yx, fluxes, backgrounds
+        mixture, waves, images[0].shape, primary_yx, fluxes, backgrounds,
+        norm_radius_px=norm_radius_px, exclude_mask=ee_mask,
     )
     ee_mixture = _encircled_energy_summary(
         images, mixture_models, backgrounds, primary_yx, ee_mask, cfg
@@ -839,7 +852,8 @@ def _per_observation_model(cfg, model_doc, chosen, images, rows, primary_yx, com
     # documento del combinado se evalúa igual que lo consume C2/C3, sobre los
     # mismos bins, imágenes, fondos y máscara que la mezcla.
     combined_models = _mixture_bin_models(
-        model_doc, waves, images[0].shape, primary_yx, fluxes, backgrounds
+        model_doc, waves, images[0].shape, primary_yx, fluxes, backgrounds,
+        norm_radius_px=norm_radius_px, exclude_mask=ee_mask,
     )
     ee_combined_same = _encircled_energy_summary(
         images, combined_models, backgrounds, primary_yx, ee_mask, cfg
