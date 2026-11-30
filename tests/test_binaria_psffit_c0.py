@@ -146,18 +146,22 @@ class MecanismoSinteticoTests(unittest.TestCase):
             self.assertLess(abs(self.res["decoupled_c0"]["neto"][banda]), 0.1, msg=banda)
 
 
-RAIZ = _raiz_con_runs("ROXs42Bb_realigned")
+# El run del paper de 42B b (adoptado el 2026-11-12), re-corrido desde C1 con la PSF en spline cúbica el
+# 2026-11-21. Hasta el 2026-11-29 era ROXs42Bb_realigned, cuyo C4 (24-10) es de la bilineal: desde 4e0ff8f la
+# sonda ya no podía darlo bit a bit (con PSF_SPLINE_ORDER=1 sí). Cambio autorizado por el autor el 2026-11-29.
+RUN = "ROXs42Bb_sinbanda_20261111"
+RAIZ = _raiz_con_runs(RUN)
 
 
 @unittest.skipUnless(RAIZ is not None, "sin el run del paper (ni aquí ni en MUSE_PROJECT_ROOT)")
 class ValidacionContraC4Tests(unittest.TestCase):
     def test_la_base_por_el_factor_de_c4_es_el_producto_bit_a_bit(self):
         m = _carga("binaria_psffit_c0")
-        meta, out = m.sonda("ROXs42Bb_realigned", RAIZ, fondos=("decoupled_c0",),
+        meta, out = m.sonda(RUN, RAIZ, fondos=("decoupled_c0",),
                             ventanas=((8000.0, 8010.0, 1), (6560.0, 6565.0, 1)), verbose=False)
         self.assertEqual(meta["x03_background_del_run"], "decoupled_c0")
         self.assertEqual(meta["n_canales"], 12)
-        stage = RAIZ / "runs" / "ROXs42Bb_realigned" / "stages"
+        stage = RAIZ / "runs" / RUN / "stages"
         val = m.valida_contra_c4(meta, out, RAIZ, productos={"decoupled_c0": stage})["decoupled_c0"]
         self.assertEqual(val["BKGMODE"], "psffit_plane_decoupled_c0")
         self.assertTrue(val["igual_bit_a_bit"], val)
