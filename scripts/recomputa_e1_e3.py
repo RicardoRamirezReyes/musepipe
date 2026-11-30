@@ -39,20 +39,34 @@ Cifras del paper que reproduce (2026-10-26):
 Con dos runs o más imprime también `1 − Ṁ(primero)/Ṁ(cada uno)`: cuánto más hondo es el
 umbral del primero.
 
+**Con el código de otro commit** (`--codigo REV`, `recalcula_con_codigo`). Esas cifras son las del código
+de entonces: desde 443df11 (PR #160, spec E3 v3 §1) E1 y E3 pesan el filtro adaptado con `flux_err_stat`
+y se mueven (la FAP de 55 px pasa de 0.0270 a 0.0133; los Ṁ de la decisión D bajan ~45 %). Para
+reproducirlas, `--codigo 64d2999` (`CODIGO_DECISIONES_CD`, el main de antes del PR #160) saca con
+`git archive` el `musepipe/` y el `scripts/` de ese commit a una carpeta temporal (fuera de `runs/`) y
+corre esta misma herramienta, la de ESE commit, en un proceso aparte que importa su `musepipe`; los runs
+se leen de `--project-root`. Comprobado el 2026-11-29: da las cifras de las decisiones C y D bit a bit.
+
 uso:
     python scripts/recomputa_e1_e3.py --project-root RAIZ --sin-escribir --solo-e1 \\
         --run-id ROXs42Bb_realigned --run-id ROXs42Bb_r78_20260927
     python scripts/recomputa_e1_e3.py --project-root RAIZ --sin-escribir \\
         --run-id ROXs12b_invvar --run-id ROXs12b_OB3445598 \\
         --run-id ROXs12b_OB3445598@runs/ROXs12b_OB3445598/stages/_antes_c4_c0_20261025T030808
+    python scripts/recomputa_e1_e3.py --project-root RAIZ --sin-escribir --codigo 64d2999 \\
+        --run-id ROXs12b_invvar --run-id ROXs12b_OB3445598
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import math
+import os
+import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -88,6 +102,24 @@ ENTRADAS_E1 = tuple(
     [("h01_stage00q_qc_json", "stage00q_qc_json")]
     + [(f"h01_spec_calibrated_{m}_object", f"spec_calibrated_{m}_object") for m in METHOD_ORDER]
     + [(f"h01_controls_{m}_npz", f"controls_calibrated_{m}_npz") for m in METHOD_ORDER])
+
+#: el código con el que se tomaron las decisiones C y D del paper (2026-10-26): main justo antes del PR #160
+#: (spec E3 v2). Con él la herramienta da sus cifras bit a bit (comprobado el 2026-11-29).
+CODIGO_DECISIONES_CD = "64d2999"
+
+#: lo que corre el proceso aparte de `recalcula_con_codigo`: importa el `musepipe` del commit (y comprueba que es
+#: ese y no otro) y ejecuta la herramienta de ese commit con los argumentos que siguen a la carpeta del código.
+_PROGRAMA_CON_CODIGO = (
+    "import runpy, sys\n"
+    "from pathlib import Path\n"
+    "codigo = Path(sys.argv[1]).resolve()\n"
+    "sys.path.insert(0, str(codigo))\n"
+    "import musepipe\n"
+    "if codigo not in Path(musepipe.__file__).resolve().parents:\n"
+    "    raise SystemExit(f'musepipe no es el del commit: {musepipe.__file__}')\n"
+    "sys.argv = [str(codigo / 'scripts' / 'recomputa_e1_e3.py')] + sys.argv[2:]\n"
+    "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+)
 
 CAMPOS_E1 = ("matched_z", "template_factor", "global_empirical_fap", "global_parametric_fap",
              "parametric_fap_ks_p", "parametric_fap_extrapolation_sd", "n_controls")
@@ -286,6 +318,38 @@ def recalcula(run_id, project_root, *, copia=None, solo_e1=False, e1_del_disco=F
     return res
 
 
+def recalcula_con_codigo(rev, objetivos, project_root, *, solo_e1=False, e1_del_disco=False, tmp_base=None,
+                         allow_run_id_mismatch=False, repo=ROOT):
+    """`recalcula` de cada objetivo («RUN» o «RUN@COPIA») con el código del commit `rev` del repo `repo`.
+
+    `git archive` saca `musepipe/` y `scripts/` de ese commit a una carpeta temporal fuera de `runs/`, y la
+    herramienta de ESE commit corre en un proceso aparte que importa su `musepipe` (el programa lo comprueba) y
+    escribe su resultado en un JSON dentro de la temporal. Los runs se leen de `project_root`, igual que con
+    `recalcula`. Devuelve la lista de resultados, en el orden de `objetivos`; la temporal se borra al terminar."""
+    project_root = Path(project_root).resolve()
+    with tempfile.TemporaryDirectory(prefix="recomputa_codigo_", dir=tmp_base) as tmp:
+        tmp = Path(tmp)
+        comprueba_fuera([tmp], carpetas_prohibidas(project_root))
+        tar = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", str(rev), "musepipe", "scripts"],
+                             capture_output=True, check=True).stdout
+        codigo = tmp / "codigo"
+        with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+            tf.extractall(codigo)
+        salida = tmp / "resultado.json"
+        cmd = [sys.executable, "-c", _PROGRAMA_CON_CODIGO, str(codigo), "--project-root", str(project_root),
+               "--sin-escribir", "--json", str(salida), "--tmp-dir", str(tmp)]
+        for objetivo in objetivos:
+            cmd += ["--run-id", str(objetivo)]
+        cmd += (["--solo-e1"] if solo_e1 else []) + (["--e1-del-disco"] if e1_del_disco else [])
+        cmd += ["--allow-run-id-mismatch"] if allow_run_id_mismatch else []
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        r = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"la herramienta de {rev} salió con {r.returncode}:\n{r.stdout[-2000:]}\n{r.stderr[-4000:]}")
+        return json.loads(salida.read_text(encoding="utf-8"))["runs"]
+
+
 def _fmt(v, fmt):
     return "—" if v is None or (isinstance(v, float) and not math.isfinite(v)) else format(v, fmt)
 
@@ -340,6 +404,9 @@ def main(argv=None):
     ap.add_argument("--tmp-dir", default=None, help="base de la carpeta temporal del E1 (por defecto, la del sistema)")
     ap.add_argument("--allow-run-id-mismatch", action="store_true")
     ap.add_argument("--json", default=None, help="escribe el resultado aquí (fuera de runs/)")
+    ap.add_argument("--codigo", default=None, metavar="REV",
+                    help=f"recalcula con el código de ese commit (git archive); {CODIGO_DECISIONES_CD} da las "
+                         "cifras de las decisiones C y D")
     a = ap.parse_args(argv)
     if not a.sin_escribir:
         ap.error("pasa --sin-escribir: este script solo recalcula en memoria; para escribir E1/E3 en el run, "
@@ -353,7 +420,14 @@ def main(argv=None):
         if salida:
             comprueba_fuera([Path(salida)], prohibidas)
     resultados = []
-    for run, copia in objetivos:
+    if a.codigo:
+        print(f"(con el código de {a.codigo})")
+        resultados = recalcula_con_codigo(a.codigo, a.run_id, project_root, solo_e1=a.solo_e1,
+                                          e1_del_disco=a.e1_del_disco, tmp_base=a.tmp_dir,
+                                          allow_run_id_mismatch=a.allow_run_id_mismatch)
+        for res in resultados:
+            imprime(res)
+    for run, copia in ([] if a.codigo else objetivos):
         res = recalcula(run, project_root, copia=copia, solo_e1=a.solo_e1, e1_del_disco=a.e1_del_disco,
                         tmp_base=a.tmp_dir, allow_run_id_mismatch=a.allow_run_id_mismatch)
         imprime(res)
