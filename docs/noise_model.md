@@ -106,8 +106,62 @@ blanco por píxel) subestima: tras el remuestreo el ruido está correlacionado.
 1. **Nunca** usar `STAT` directamente como σ ni asumir √N entre píxeles/canales vecinos.
 2. Estimar σ **empíricamente** de controles procesados idénticamente al objeto, al **mismo
    radio** y con la **misma cadena** de extracción/calibración (principio *control = objeto*
-   de D1 v2). Así el σ hereda automáticamente la inflación de §2 y la correlación de §3.
+   de D1 v2). Así el σ hereda automáticamente la inflación de §2, la correlación de §3 y la parte
+   compartida entre exposiciones del mismo ángulo y la misma noche de §6.
 3. Reportar FAP/significancia con esa σ empírica (p. ej. E1 con ≥ 31 controles).
+
+---
+
+## 6. Correlación vóxel a vóxel en λ, espacio y tiempo (2026-12-02)
+
+Hasta aquí la correlación se medía integrada: la inflación de una caja (§2) y la n_eff/n de los
+espectros extraídos (§3). El 2026-12-02 se midió la de un vóxel con otro, en las 59 exposiciones
+alineadas (runs `*_sincomb_20261109`) y en los dos cubos combinados del paper
+(`stages/stage02_xcorr_cube_stack.fits`), en 5300–5500, 6600–6800 y 8400–8600 Å. Método: a cada
+spáxel se le resta una cuadrática en λ; cada canal se divide por su dispersión robusta; |z| > 6 se
+descarta; dos regiones, el anillo a la distancia del compañero (±8 px) y el campo lejano. El mismo
+cálculo sobre ruido blanco da el sesgo del método (−0.019 en λ por la cuadrática; < 0.004 en el
+espacio), que se resta. Scripts y lectura fuera del repo:
+`~/muse_sesion_20261202/ruido_correlacion/` (`correlacion.py`, `lee.py` → `lectura.txt`).
+
+| Correlación de un vóxel con… | ROXs 42B b | ROXs 12 b |
+|---|---|---|
+| el canal vecino (1.25 Å) | +0.17…+0.18 | +0.18 |
+| 2–8 canales más allá | −0.01…0.00 | −0.01…0.00 |
+| → n_eff/n de un espectro de vóxel | 0.78–0.80 | 0.78–0.79 |
+| el spáxel vecino (x / y) | +0.24…+0.29 / +0.27 | +0.23…+0.26 / +0.20…+0.21 |
+| el spáxel diagonal | +0.05…+0.07 | +0.04…+0.05 |
+| un spáxel a 2 px | −0.04…−0.05 | −0.02…−0.03 |
+| → inflación de la caja 3×3 / 5×5 | 1.69–1.79 / 1.83–2.02 | 1.59–1.66 / 1.71–1.83 |
+| el spáxel vecino en el canal vecino (producto) | +0.042 (+0.046) | +0.035 (+0.038) |
+| otra exposición, mismo ángulo y misma noche | +0.03…+0.04 | +0.05 |
+| otra exposición, otro ángulo u otra noche | 0.000–0.002 | 0.000–0.0003 |
+
+(Medianas de las exposiciones; los rangos cubren las tres ventanas y las dos regiones. Entre exposiciones:
+vóxel a vóxel sobre el mismo cielo en 6600–6800 Å; al azar, los mismos pares desfasados 20 canales,
+±0.001.)
+
+- **λ: solo el canal vecino.** Igual en las tres ventanas, los dos objetos, las dos regiones y el cubo
+  combinado. Por vóxel n_eff/n ≈ 0.79; los espectros extraídos dan 0.67–0.73 (§3): la extracción añade.
+  Excepción: el anillo de 42B b en el rojo de su cubo combinado (+0.22, y +0.035 a dos canales),
+  probablemente residuos del halo y del propio compañero.
+- **Espacio: los vecinos, con un lóbulo negativo a 2 px**, la huella de la interpolación por spline del
+  alineado (§4). La inflación de caja que se deduce de estas correlaciones coincide con la medida en
+  diferencias de canales (§2): validación cruzada. Igual en las tres ventanas: es del remuestreo, no de
+  la PSF.
+- **Separable** en espacio × λ (el vecino espacial en el canal vecino ≈ el producto).
+- **Anisotropía instrumental:** la dirección de mayor correlación gira con el ángulo del rotador. La
+  componente diagonal vale −0.06 a 45° y 225°, +0.06 a 135° y 315°, y 0 a múltiplos de 90°, igual en
+  los dos objetos; en la dirección favorecida el vecino llega a ~0.33 y a ~0.18 en la otra.
+- **Tiempo:** el ruido de exposiciones con distinto ángulo o de noches distintas es independiente. Con el
+  mismo ángulo y la misma noche comparten +0.03…+0.05 (hasta +0.09 entre exposiciones seguidas), también
+  lejos de la primaria: una parte atada al instrumento que dura una noche (¿residuos del cielo o del flat
+  por rebanada? sin identificar). Con 2–3 exposiciones por ángulo y noche sube la varianza de la
+  combinación un 3–8 %.
+
+**Consecuencia:** ninguna regla cambia (§5). El σ de controles hereda las tres correlaciones; el STAT no.
+Promediar canales gana √(0.79 N) y no √N por vóxel (menos tras una extracción), y combinar exposiciones
+de la misma noche y el mismo ángulo gana algo menos que √N.
 
 ---
 
@@ -117,3 +171,4 @@ blanco por píxel) subestima: tras el remuestreo el ruido está correlacionado.
 - G1 (inflación espacial + correlación espectral): `runs/ROXs12b_B_adp/stages/stage_g1_qc.json` → `covariance`
 - Origen físico (shift subpixel): `01b_align_resampling_tests.ipynb` (T4)
 - Principio control = objeto: `docs/spec_D1_v2_codex_method_comparison.md`
+- Correlación vóxel a vóxel (§6): `~/muse_sesion_20261202/ruido_correlacion/lectura.txt` (fuera del repo)
