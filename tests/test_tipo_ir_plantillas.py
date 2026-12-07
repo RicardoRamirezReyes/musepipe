@@ -207,10 +207,24 @@ class CifrasDelPaperTests(unittest.TestCase):
     def _tipo(self, slug, modo, **kw):
         return self.tp.ajuste(slug, modo, **kw)["tipo"]
 
+    def _g3(self, slug):
+        """El tipo de G3 del run del paper: `library_tests.templates_young.native_type` (G3 tipifica SOLO con las
+        plantillas jóvenes de Manara; lateM y X-SHYNE son pruebas aparte que nunca compiten con ella)."""
+        import json
+        paper = self.tp.tir.perfil(slug)["paper"]
+        ruta = ROOT / "runs" / paper["run"] / "stages" / paper.get("spt_source_dir", ".") / "g3_template_fit.json"
+        return json.loads(ruta.read_text())["library_tests"]["templates_young"]["native_type"]
+
     def test_el_control_reproduce_g3(self):
-        t12, t42 = self._tipo("ROXs12b", "muse"), self._tipo("ROXs42Bb", "muse")
-        self.assertEqual((t12["spt"], t42["spt"]), ("M7.5", "M9.5"))
-        self.assertAlmostEqual(t12["av"], 3.7, delta=0.15)
+        # 2026-11-29, autorizado por el autor: el control junta ahora solo la biblioteca de G3 (Manara) y se compara
+        # con el G3 de cada run, no con cifras. Juntaba las tres bibliotecas y fijaba («M7.5», «M9.5») y A_V 3.7: pasó
+        # el 10-13 por coincidencia (TWA 29 ganaba entonces a 2MASS0046 entre bibliotecas, y el espectro del 10-22
+        # invirtió el margen: con las tres, 42B b da L0), y el 3.7 de 12 b era el de su G3 de entonces (hoy 4.1).
+        t12 = self._tipo("ROXs12b", "muse", bibliotecas=("manara",))
+        t42 = self._tipo("ROXs42Bb", "muse", bibliotecas=("manara",))
+        g12, g42 = self._g3("ROXs12b"), self._g3("ROXs42Bb")
+        self.assertEqual((t12["spt"], t42["spt"]), (g12["spt_best"], g42["spt_best"]))
+        self.assertAlmostEqual(t12["av"], g12["av_best"], delta=0.15)
 
     def test_ir_y_combinado_con_la_av_de_la_tabla_1(self):
         self.assertEqual(self._tipo("ROXs12b", "ir", av_fija=True)["spt"], "M9")

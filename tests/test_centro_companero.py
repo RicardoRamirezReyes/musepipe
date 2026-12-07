@@ -361,17 +361,20 @@ class GuardaTests(unittest.TestCase):
                     cc.main(["--project-root", str(raiz), "--sin-escribir", "--run-id", "SINTETICO", *extra])
 
 
+#: El run adoptado de ROXs 12 b (autor, 2026-11-17), re-corrido desde C1 el 2026-11-21 con el código de hoy. Hasta el
+#: 2026-11-29 el run salía de `paper.run` en targets/ROXs12b.json, que sigue en ROXs12b_invvar: sus productos son de
+#: octubre (PSF bilineal, E1 con flux_err_total) y el código de después de 4e0ff8f y 443df11 ya no los reproduce.
+#: targets/ no se cambia aquí: lo leen otros 30 tests que fijan cifras del paper viejo (va con la re-corrida final).
+#: Cambio autorizado por el autor el 2026-11-29.
+RUN_VERIFICA = "ROXs12b_sin270_20261115"
+
+
 def _raiz_con_runs():
     for raiz in (ROOT, os.environ.get("MUSE_PROJECT_ROOT")):
         if not raiz:
             continue
-        try:
-            slugs = cc.objetos_del_paper(Path(raiz))
-            run = cc.run_del_objetivo(slugs[0], Path(raiz))
-        except (SystemExit, IndexError, OSError, KeyError):
-            continue
-        if (Path(raiz) / "runs" / run / "config" / "config.json").exists():
-            return Path(raiz), run
+        if (Path(raiz) / "runs" / RUN_VERIFICA / "config" / "config.json").exists():
+            return Path(raiz), RUN_VERIFICA
     return None, None
 
 

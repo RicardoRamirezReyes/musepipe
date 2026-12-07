@@ -10,10 +10,16 @@ método) corren la herramienta sobre los runs reales, comprueban que ningún fic
 (tamaño y mtime de todo el árbol) y fijan las cifras del paper (decisiones C y D del 2026-10-26),
 bit a bit contra las de la sesión del 2026-10-25. Buscan `runs/` en este clon o en
 `MUSE_PROJECT_ROOT`; si faltan los runs, se saltan.
+
+Desde el 2026-11-29 (autorizado por el autor) las dos corren con el CÓDIGO DE LA DECISIÓN
+(`--codigo`, `CODIGO_DECISIONES_CD` = 64d2999, el main de antes del PR #160): 443df11 (spec E3 v3 §1,
+E1 y E3 pesan el filtro con `flux_err_stat`) movió esas cifras, que son históricas y siguen en pie como
+lo que el código de entonces daba. Sin `git` o sin ese commit en el clon, se saltan.
 """
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -221,6 +227,15 @@ class SinEscribirTests(unittest.TestCase):
         self.assertAlmostEqual(h[0]["mas_hondo"], 0.25, places=12)
 
 
+def _hay_codigo(rev):
+    """¿Puede `git archive` sacar ese commit de este clon?"""
+    try:
+        return subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{rev}^{{commit}}"],
+                              capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 RAIZ_C = _raiz_con_runs("ROXs42Bb_realigned", "ROXs42Bb_r78_20260927")
 RAIZ_D = _raiz_con_runs("ROXs12b_invvar", "ROXs12b_OB3445598")
 COPIA_NOCHE = "runs/ROXs12b_OB3445598/stages/_antes_c4_c0_20261025T030808"
@@ -234,10 +249,13 @@ class DecisionCTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         m = _carga("recomputa_e1_e3")
+        if not _hay_codigo(m.CODIGO_DECISIONES_CD):
+            raise unittest.SkipTest(f"sin git o sin el commit {m.CODIGO_DECISIONES_CD} en este clon")
         runs = ("ROXs42Bb_realigned", "ROXs42Bb_r78_20260927")
         antes = {r: foto(RAIZ_C / "runs" / r) for r in runs}
-        cls.r55 = m.recalcula("ROXs42Bb_realigned", RAIZ_C)
-        cls.r78 = m.recalcula("ROXs42Bb_r78_20260927", RAIZ_C, solo_e1=True)
+        rev = m.CODIGO_DECISIONES_CD
+        (cls.r55,) = m.recalcula_con_codigo(rev, ["ROXs42Bb_realigned"], RAIZ_C)
+        (cls.r78,) = m.recalcula_con_codigo(rev, ["ROXs42Bb_r78_20260927"], RAIZ_C, solo_e1=True)
         cls.cambios = {r: foto(RAIZ_C / "runs" / r) == antes[r] for r in runs}
 
     def test_no_escribe_en_los_runs(self):
@@ -267,12 +285,15 @@ class DecisionDTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         m = _carga("recomputa_e1_e3")
+        if not _hay_codigo(m.CODIGO_DECISIONES_CD):
+            raise unittest.SkipTest(f"sin git o sin el commit {m.CODIGO_DECISIONES_CD} en este clon")
         runs = ("ROXs12b_invvar", "ROXs12b_OB3445598")
         antes = {r: foto(RAIZ_D / "runs" / r) for r in runs}
-        cls.invvar = m.recalcula("ROXs12b_invvar", RAIZ_D)
-        cls.noche = m.recalcula("ROXs12b_OB3445598", RAIZ_D)
         copia = (RAIZ_D / COPIA_NOCHE).resolve()
-        cls.copia = m.recalcula("ROXs12b_OB3445598", RAIZ_D, copia=copia) if copia.exists() else None
+        objetivos = ["ROXs12b_invvar", "ROXs12b_OB3445598"] + ([f"ROXs12b_OB3445598@{copia}"] if copia.exists() else [])
+        res = m.recalcula_con_codigo(m.CODIGO_DECISIONES_CD, objetivos, RAIZ_D)
+        cls.invvar, cls.noche = res[0], res[1]
+        cls.copia = res[2] if copia.exists() else None
         cls.hondo = m.mas_hondo([cls.invvar, cls.noche])
         cls.cambios = {r: foto(RAIZ_D / "runs" / r) == antes[r] for r in runs}
 
