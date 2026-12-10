@@ -42,6 +42,14 @@ def _de_rejillas_antes(tb, d):
             and d.get("mascara_muse", "paper") == "paper" and not ventanas)
 
 
+def _aire_como_pide_su_rejilla(d):
+    """La regla por rejilla del 2026-11-26, escrita aparte de `teff_bayes.valor_paper`: una rejilla en vacío
+    (DRIFT-PHOENIX, Sonora Diamondback) es del paper solo llevada a aire; las demás, solo sin llevarlas."""
+    rejilla = d.get("rejilla", "btsettl")
+    en_vacio = rejilla == "drift" or rejilla.startswith("diamondback")
+    return bool(d.get("rejilla_a_aire", False)) == en_vacio
+
+
 class ListaBlancaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -62,7 +70,7 @@ class ListaBlancaTests(unittest.TestCase):
                    "rk_fijo": 0.0, "td_rango": [300.0, 1500.0], "quita_muse": "extremos",
                    "inyecta_polvo": [0.2, 900.0], "muse_nativo": True, "ens_vr": [10.0, 100.0],
                    "ruido_de": "ROXs42Bb", "anclas_ir": "K", "quita_ir": ["NIFS_H"], "pendiente_ir": 0.1,
-                   "banda_una_vez": True, "cov_banda": True, "rejilla_a_aire": True}
+                   "cov_banda": True, "solo_pares": True, "estrella": True, "rejilla_a_aire": True}
         self.assertEqual(set(valores), set(self.tb.VARIANTES_JSON))
         for k, v in valores.items():
             d = {**PAPER, k: v}
@@ -186,8 +194,9 @@ class CadenasRealesTests(unittest.TestCase):
         ds = _cadenas()
         self.assertTrue(ds)
         for d in ds:
-            self.assertEqual(tb._de_la_tabla(d), _de_la_tabla_antes(tb, d), d["etiqueta"])
-            self.assertEqual(tb._de_rejillas(d), _de_rejillas_antes(tb, d), d["etiqueta"])
+            aire = _aire_como_pide_su_rejilla(d)
+            self.assertEqual(tb._de_la_tabla(d), _de_la_tabla_antes(tb, d) and aire, d["etiqueta"])
+            self.assertEqual(tb._de_rejillas(d), _de_rejillas_antes(tb, d) and aire, d["etiqueta"])
 
     def test_ninguna_clave_desconocida(self):
         tb = carga_script("teff_bayes")

@@ -231,7 +231,7 @@ class TablaDeLasCadenasTests(unittest.TestCase):
     def _corrida(self, etiqueta, rejilla, av_fija, logz, modo="libre", av="primaria", verdad=None):
         p = self._p
         return dict(etiqueta=etiqueta, slug="X", modo=modo, av=av, av_fija=av_fija, rejilla=rejilla, logz=logz,
-                    verdad=verdad, posterior=dict(
+                    verdad=verdad, **({"rejilla_a_aire": True} if rejilla == "drift" else {}), posterior=dict(
                         teff=p(2500.0, 2480.0, 2530.0), logg=p(4.0, 3.9, 4.1), r_rj=p(1.5, 1.4, 1.6),
                         av=p(2.5, 2.3, 2.6), rk=p(0.5, 0.4, 0.6),
                         lnf_vis=p(math.log(0.15), math.log(0.13), math.log(0.17))))
@@ -295,7 +295,8 @@ class TablaDeRejillasTests(unittest.TestCase):
         et = f"{rejilla}-{r}-{av_fija}"
         return dict(etiqueta=et, slug="X", modo="libre", av="primaria", av_fija=av_fija, rejilla=rejilla,
                     r_analisis=r, logz=logz, verdad=None,
-                    posterior=dict(teff=p(*teff), logg=p(*logg), av=p(2.5, 2.3, 2.6)), **extra)
+                    posterior=dict(teff=p(*teff), logg=p(*logg), av=p(2.5, 2.3, 2.6)),
+                    **({"rejilla_a_aire": True} if rejilla == "drift" else {}), **extra)
 
     def _filas(self, corridas):
         deltas = {d["etiqueta"]: dict(p50=0.1 if d["av_fija"] is None else d["av_fija"] / 10) for d in corridas}

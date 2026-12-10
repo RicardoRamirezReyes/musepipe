@@ -108,15 +108,19 @@ class VarianteTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tb = carga_script("teff_bayes")
 
-    def test_es_variante_y_no_entra_en_las_tablas(self):
+    def test_la_llevada_a_aire_es_la_del_paper(self):
+        """Regla por rejilla (autor, 2026-11-26; asserts invertidos y test renombrado con su «sí» del 2026-12-10;
+        antes `test_es_variante_y_no_entra_en_las_tablas`): en una rejilla en vacío, como la DRIFT de `PAPER`, la
+        cadena del paper es la llevada a aire (`teff_bayes.valor_paper`); la que no lo está, lleve o no la clave, es
+        la variante y no entra en las tablas."""
         d = {**PAPER, "rejilla_a_aire": True}
-        self.assertTrue(self.tb._es_variante(d))
-        self.assertFalse(self.tb._de_la_tabla(d))
-        self.assertFalse(self.tb._de_rejillas(d))
-        self.assertFalse(self.tb._es_variante(PAPER))
+        self.assertFalse(self.tb._es_variante(d))
+        self.assertTrue(self.tb._de_la_tabla(d))
+        self.assertTrue(self.tb._de_rejillas(d))
+        self.assertTrue(self.tb._es_variante(PAPER))
         self.assertIs(self.tb.VARIANTES_JSON["rejilla_a_aire"], False)
-        # el valor del paper escrito explícitamente no hace de la corrida una variante
-        self.assertFalse(self.tb._es_variante({**PAPER, "rejilla_a_aire": False}))
+        # en vacío, el False escrito explícitamente es lo mismo que no llevar la clave: una variante
+        self.assertTrue(self.tb._es_variante({**PAPER, "rejilla_a_aire": False}))
 
 
 class ReconstruyeTests(unittest.TestCase):
@@ -182,14 +186,14 @@ class AjustaTests(unittest.TestCase):
         d = self._json()
         self.assertNotIn("rejilla_a_aire", d)
         self.assertNotIn("rejilla_a_aire", _ModeloFalso.visto)
-        self.assertFalse(self.tb._es_variante(d))
+        self.assertTrue(self.tb._es_variante(d))      # DRIFT en vacío sin llevar a aire: variante (regla del 26-11)
 
     def test_con_la_opcion_clave_etiqueta_y_argumento(self):
         d = self._json("--rejilla-a-aire")
         self.assertIs(d["rejilla_a_aire"], True)
         self.assertEqual(d["etiqueta"], "ROXs42Bb_drift_libre_avprimaria_aire_s0")
         self.assertIs(_ModeloFalso.visto["rejilla_a_aire"], True)
-        self.assertTrue(self.tb._es_variante(d))
+        self.assertFalse(self.tb._es_variante(d))     # DRIFT llevada a aire: la cadena del paper (regla del 26-11)
         self.assertLessEqual(set(d), self.tb.CLAVES_JSON | set(self.tb.VARIANTES_JSON))
 
 

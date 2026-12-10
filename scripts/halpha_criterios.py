@@ -66,6 +66,12 @@ deliberados, que no mueven ninguna cifra impresa del paper:
 uso: python scripts/halpha_criterios.py {ew,lsf,w10,plantillas,primaria,cromosfera,todo}
                                         [--project-root RAIZ] [--cadenas DIR] [--salida DIR]
      (desde un worktree, --project-root apunta al clon que tiene runs/; `w10` tarda ~4 min, el resto segundos)
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -1325,7 +1331,8 @@ def carga_cadenas(directorio, slug):
     """Las corridas de `teff_bayes.py ajusta` de `slug` sobre los datos (no plantillas ni inyecciones), `libre` o
     `evo`, con su npz; en orden de fichero, con su grupo (el directorio de dos niveles arriba). Sin las variantes
     (`teff_bayes._es_variante`: máscaras, ventanas, pruebas del disco y del D.5): no son del paper, y como el
-    generador aleatorio se reparte en este orden, una que se colara movería las cifras de las que vienen detrás."""
+    generador aleatorio se reparte en este orden, una que se colara movería las cifras de las que vienen detrás.
+    Todas con la misma forma del peso por banda (`teff_bayes.forma_peso`): la carpeta dice cuál."""
     from scripts import teff_bayes as tb
     out = []
     for f in sorted(glob.glob(str(Path(directorio) / "*" / "*" / f"{slug}_*.json"))):
@@ -1337,6 +1344,7 @@ def carga_cadenas(directorio, slug):
             continue
         d["_npz"], d["_grupo"] = str(z), Path(f).parts[-3]
         out.append(d)
+    tb.forma_peso(out, f"las cadenas de {slug} en {directorio}")   # nunca las dos formas del peso por banda
     return out
 
 
@@ -1549,11 +1557,16 @@ def cifras_del_paper(res):
         filas += [("Ap. B", "22 Class III: media +0.03, dispersión 0.25 dex",
                    f"{r['media_ha']:+.3f}, {r['sd_ha']:.3f} (n {r['n_ha']})"),
                   ("Ap. B", "bootstrap 0.07–0.11 dex a 2400–2800 K", "–".join(_r(x, 3) for x in r["sigma_coef_2400_2800"])),
-                  ("Sect. 4.1, Ap. B", "12 b: 0.55–0.73 (A_V 1.8)", "–".join(_r(x, 3) for x in r["P_12b_av18"])),
-                  ("Sect. 4.1, Ap. B", "12 b: 0.15–0.44 (A_V 3.0)", "–".join(_r(x, 3) for x in r["P_12b_av30"])),
-                  ("Sect. 4.1, Ap. B", "12 b: 0.06–0.40 (prior)", "–".join(_r(x, 3) for x in r["P_12b_prior"])),
-                  ("Sect. 4.2, Ap. B", "42B b: 0.21–0.70", "–".join(_r(x, 3) for x in r["P_42bb_av_le_3"])),
-                  ("Ap. B", "M6.5–M9.5 0.23 dex por debajo; 0.12–0.29", f"{r['media_tardias']:+.3f}; "
+                  # desde la decisión 5 (2026-11-05) el paper da la cifra con el peso por banda (las cadenas de
+                  # `cadenas_con_peso.py`) y, entre paréntesis, la de sin él (las carpetas de siempre)
+                  ("Sect. 4.1, Ap. B", "12 b: 0.62–0.76 con peso; 0.55–0.73 sin él (A_V 1.8)",
+                   "–".join(_r(x, 3) for x in r["P_12b_av18"])),
+                  ("Sect. 4.1, Ap. B", "12 b: 0.25–0.52 con peso; 0.15–0.44 sin él (A_V 3.0)",
+                   "–".join(_r(x, 3) for x in r["P_12b_av30"])),
+                  ("Sect. 4.1, Ap. B", "12 b: 0.13–0.60 con peso; 0.06–0.40 sin él (prior)",
+                   "–".join(_r(x, 3) for x in r["P_12b_prior"])),
+                  ("Sect. 4.2, Ap. B", "42B b: 0.22–0.71 con peso", "–".join(_r(x, 3) for x in r["P_42bb_av_le_3"])),
+                  ("Ap. B", "M6.5–M9.5 0.23 dex por debajo; 0.18–0.35 con peso, 0.12–0.29 sin él", f"{r['media_tardias']:+.3f}; "
                    + "–".join(_r(x, 3) for x in r["P_12b_tardias_av18"]))]
     return filas
 

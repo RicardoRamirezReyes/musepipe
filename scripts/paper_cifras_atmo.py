@@ -38,6 +38,12 @@ en el paper» aplica el redondeo del texto (T_eff a 10 K, ln Z a la unidad, Δ a
 uso: python scripts/paper_cifras_atmo.py --cadenas DIR [--cadenas DIR ...]
                                           [--dir-atmo NPZ_ATMO_CEQ --objeto-cociente SLUG]
                                           [--json SALIDA] [--project-root RAIZ]
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -83,6 +89,7 @@ def indice(corridas):
         if k in out:
             raise SystemExit(f"dos corridas con la misma configuración {k}: {out[k]['etiqueta']} y {d['etiqueta']}")
         out[k] = d
+    tb.forma_peso(out.values(), "las corridas de ATMO 2020")   # nunca las dos formas del peso por banda
     return out
 
 

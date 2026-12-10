@@ -56,6 +56,12 @@ el modelo de máxima verosimilitud en azul, solo sobre los píxeles que entran.
 uso: python scripts/figura_zonas_teff.py --project-root RAIZ_CON_RUNS --outdir DIR
                                          [--cadenas ~/muse_noche_20261024_c4/cadenas] [--json SALIDA]
                                          [--rejilla btsettl]
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
