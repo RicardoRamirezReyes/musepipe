@@ -108,10 +108,11 @@ class VarianteTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tb = carga_script("teff_bayes")
 
-    def test_es_variante_y_no_entra_en_las_tablas(self):
-        """Regla por rejilla (autor, 2026-11-26; asserts invertidos con su «sí» del 2026-12-10): en una rejilla en
-        vacío, como la DRIFT de `PAPER`, la cadena del paper es la llevada a aire (`teff_bayes.valor_paper`); la que
-        no lo está, lleve o no la clave, es la variante y no entra en las tablas."""
+    def test_la_llevada_a_aire_es_la_del_paper(self):
+        """Regla por rejilla (autor, 2026-11-26; asserts invertidos y test renombrado con su «sí» del 2026-12-10;
+        antes `test_es_variante_y_no_entra_en_las_tablas`): en una rejilla en vacío, como la DRIFT de `PAPER`, la
+        cadena del paper es la llevada a aire (`teff_bayes.valor_paper`); la que no lo está, lleve o no la clave, es
+        la variante y no entra en las tablas."""
         d = {**PAPER, "rejilla_a_aire": True}
         self.assertFalse(self.tb._es_variante(d))
         self.assertTrue(self.tb._de_la_tabla(d))

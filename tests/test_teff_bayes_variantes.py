@@ -42,6 +42,14 @@ def _de_rejillas_antes(tb, d):
             and d.get("mascara_muse", "paper") == "paper" and not ventanas)
 
 
+def _aire_como_pide_su_rejilla(d):
+    """La regla por rejilla del 2026-11-26, escrita aparte de `teff_bayes.valor_paper`: una rejilla en vacío
+    (DRIFT-PHOENIX, Sonora Diamondback) es del paper solo llevada a aire; las demás, solo sin llevarlas."""
+    rejilla = d.get("rejilla", "btsettl")
+    en_vacio = rejilla == "drift" or rejilla.startswith("diamondback")
+    return bool(d.get("rejilla_a_aire", False)) == en_vacio
+
+
 class ListaBlancaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -186,8 +194,9 @@ class CadenasRealesTests(unittest.TestCase):
         ds = _cadenas()
         self.assertTrue(ds)
         for d in ds:
-            self.assertEqual(tb._de_la_tabla(d), _de_la_tabla_antes(tb, d), d["etiqueta"])
-            self.assertEqual(tb._de_rejillas(d), _de_rejillas_antes(tb, d), d["etiqueta"])
+            aire = _aire_como_pide_su_rejilla(d)
+            self.assertEqual(tb._de_la_tabla(d), _de_la_tabla_antes(tb, d) and aire, d["etiqueta"])
+            self.assertEqual(tb._de_rejillas(d), _de_rejillas_antes(tb, d) and aire, d["etiqueta"])
 
     def test_ninguna_clave_desconocida(self):
         tb = carga_script("teff_bayes")
