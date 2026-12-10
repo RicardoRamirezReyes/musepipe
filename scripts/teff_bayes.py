@@ -1885,9 +1885,20 @@ def _es_variante(d):
     valor del paper, o si lleva una clave que este código no conoce (ni en `CLAVES_JSON` ni en `VARIANTES_JSON`; las
     que empiezan por `_` las añaden los cargadores). Es una lista BLANCA: una opción nueva, aunque nadie la añada
     aquí, deja su cadena fuera de las tablas del paper."""
-    if any(d.get(k, v) != v for k, v in VARIANTES_JSON.items()):
+    if any(d.get(k, v) != valor_paper(k, d) for k, v in VARIANTES_JSON.items()):
         return True
     return any(not k.startswith("_") and k not in CLAVES_JSON and k not in VARIANTES_JSON for k in d)
+
+
+def valor_paper(k, d):
+    """El valor del paper de la clave `k` de `VARIANTES_JSON` para la cadena `d`. Es el de `VARIANTES_JSON` salvo en
+    `rejilla_a_aire`: decisión C2 del autor (2026-11-20, «todos los ajustes en aire») con la regla por rejilla
+    (2026-11-26): verdadero en una rejilla en vacío (`MARCO_REJILLA`: DRIFT-PHOENIX, Diamondback) y falso en las demás.
+    Una cadena DRIFT o Diamondback en vacío, lleve o no la clave, es así una variante, y no entra en las tablas.
+    [COPIA DE LECTURA del 26-11, ~/muse_sesion_20261126/lectura/codigo; en main, con su PR y los «sí» de los tests.]"""
+    if k == "rejilla_a_aire":
+        return MARCO_REJILLA.get(d.get("rejilla", "btsettl")) == "vacuum"
+    return VARIANTES_JSON[k]
 
 
 #: las dos formas del peso por banda (decisión 5 del autor, 2026-11-05): con peso, la de referencia del paper; sin

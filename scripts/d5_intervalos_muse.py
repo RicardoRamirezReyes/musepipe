@@ -68,7 +68,7 @@ def quitado(d):
     if q is None or d.get("modo") != "libre" or d.get("verdad"):
         return None
     otras = {k: v for k, v in tb.VARIANTES_JSON.items() if k != "quita_muse"}
-    if any(d.get(k, v) != v for k, v in otras.items()):
+    if any(d.get(k, v) != tb.valor_paper(k, d) for k, v in otras.items()):
         return None
     return q
 

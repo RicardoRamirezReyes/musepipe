@@ -208,7 +208,7 @@ def entra(d, de_variantes):
         return False
     if any(not k.startswith("_") and k not in tb.CLAVES_JSON and k not in tb.VARIANTES_JSON for k in d):
         return False
-    if any(d.get(k, v) != v for k, v in tb.VARIANTES_JSON.items() if k not in CLAVES_D12):
+    if any(d.get(k, v) != tb.valor_paper(k, d) for k, v in tb.VARIANTES_JSON.items() if k not in CLAVES_D12):
         return False
     if not de_variantes and tb._es_variante(d):
         return False

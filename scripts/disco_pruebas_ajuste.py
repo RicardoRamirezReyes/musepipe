@@ -99,7 +99,7 @@ def entra(d, del_paper):
         return False
     if del_paper:
         return not tb._es_variante(d)
-    if any(d.get(k, v) != v for k, v in tb.VARIANTES_JSON.items() if k not in DISCO):
+    if any(d.get(k, v) != tb.valor_paper(k, d) for k, v in tb.VARIANTES_JSON.items() if k not in DISCO):
         return False
     return not any(not k.startswith("_") and k not in tb.CLAVES_JSON and k not in tb.VARIANTES_JSON for k in d)
 
