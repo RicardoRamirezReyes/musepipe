@@ -1306,9 +1306,16 @@ def injection_throughput(objetos, out: Path):
 
 def _factor_linea(obj) -> tuple[float, float]:
     """Noche mala de ROXs 12 b (2026-12-02): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
-    pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a."""
+    pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a.
+
+    El factor se declara por run (`suelo_cromosferico.factor_linea`). Sin factor para el run del objeto devuelve
+    (1.0, 1.0) sin leer la pendiente de la config, y las figuras quedan como sin la variable, bit a bit."""
     from scripts import suelo_cromosferico as sc
-    return sc.factor_linea(obj.run_id), float(obj.config["h03_lacc_lha_a"])
+    run = getattr(obj, "run_id", None)
+    f = sc.factor_linea(run) if run else 1.0
+    if f == 1.0:
+        return 1.0, 1.0
+    return f, float(obj.config["h03_lacc_lha_a"])
 
 
 def _mdot_de_este_trabajo(obj: Objeto) -> dict:

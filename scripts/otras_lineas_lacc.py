@@ -260,7 +260,7 @@ def objeto(obj, manara: dict) -> dict:
     from scripts import suelo_cromosferico as _sc            # noche mala de ROXs 12 b: el factor de la línea (MUSE_FACTOR_LINEA)
     _f = _sc.factor_linea(obj.run_id) if hasattr(obj, "run_id") else 1.0
     if _f != 1.0:
-        lacc_ha *= _f ** 1.13                                   # relación L_acc–L_Hα del run (h03_lacc_lha_a = 1.13)
+        lacc_ha *= _f ** float(cfg["h03_lacc_lha_a"])           # relación L_acc–L_Hα del run (1.13, Alcalá 2017)
     deteccion = g3.get("kind") == "detection"
     ficha = load_target(obj.slug, project_root=ROOT) or {}
     fisica = ficha.get("fisica") or {}
