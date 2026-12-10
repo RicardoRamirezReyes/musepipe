@@ -24,6 +24,12 @@ literatura seria inventar la comparacion que la figura existe para hacer.
 `teff_corner` necesita los directorios de `scripts/teff_bayes.py ajusta` con las
 cadenas (`--teff-chains DIR`, repetible: uno por rejilla). No son productos de la
 cadena y no viven en runs/, asi que no hay directorio por defecto: sin ellos para.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -969,7 +975,7 @@ def hbeta_limit(objetos, out: Path, metodo="psffit", media_ventana_A=45.0):
             # (con el limite del 99 % de G2 v4, que es de filtro adaptado, el cociente
             # sale por el lado menos restrictivo). Hasta el 2026-10-12 era el del
             # ajuste gaussiano, un 5 % menor en ROXs 12 b.
-            f_ha = float(ha["flux_direct"])
+            f_ha = float(ha["flux_direct"]) * _factor_linea(obj)[0]   # COPIA 02-12: × f
             esperado = f_ha / CASO_B_HA_HB
             perfil = base + _gaussiana(w[cerca], centro, esperado * escala * 1e18, lsf)
             ax.plot(w[cerca], perfil, color="#d62728", lw=1.0,
@@ -1298,6 +1304,13 @@ def injection_throughput(objetos, out: Path):
 # Fig. mdot_mass_plane — las dos restricciones en el plano Mdot-masa
 # --------------------------------------------------------------------------
 
+def _factor_linea(obj) -> tuple[float, float]:
+    """COPIA 02-12 (noche mala de ROXs 12 b): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
+    pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a."""
+    from scripts import suelo_cromosferico as sc
+    return sc.factor_linea(obj.run_id), float(obj.config["h03_lacc_lha_a"])
+
+
 def _mdot_de_este_trabajo(obj: Objeto) -> dict:
     """La medida o el limite de Mdot del objeto, leidos de G3/E3."""
     cfg = obj.config
@@ -1321,8 +1334,10 @@ def _mdot_de_este_trabajo(obj: Objeto) -> dict:
         if fila:
             lo = _o_nan(fila["err_stat_lo"])
             hi = _o_nan(fila["err_stat_hi"])
-        return {"masa_mjup": masa_mjup, "mdot": float(mdot), "limite": False,
-                "lo": lo, "hi": hi}
+        f, a = _factor_linea(obj)            # COPIA 02-12: la corrección de la noche mala (1.0 sin la variable)
+        k = f ** a
+        return {"masa_mjup": masa_mjup, "mdot": float(mdot) * k, "limite": False,
+                "lo": None if lo is None else lo * k, "hi": None if hi is None else hi * k}
 
     # Sin medida: el limite superior de E3 en el metodo canonico de D2, en la
     # fila `method` (no `combined_final`, que agrega los seis). Se cita la
@@ -1647,8 +1662,9 @@ def _entrada_extincion(obj: Objeto) -> dict:
         det = next(r for r in obj.filas("halpha_detection_by_method.csv")
                    if r["method"] == canonico)
         f_g3, fuente = flujo_halpha_de_g3(obj, linea)
-        return {"phys": phys, "f_obs": f_g3 * escala, "f_obs_fuente": fuente,
-                "f_mf": float(det["matched_flux"]) * escala,
+        f, _a = _factor_linea(obj)           # noche mala de ROXs 12 b: el flujo de la línea × f (mdot_pub ya lleva f^a)
+        return {"phys": phys, "f_obs": f_g3 * escala * f, "f_obs_fuente": fuente,
+                "f_mf": float(det["matched_flux"]) * escala * f,
                 "mdot_pub": float(mdot_pub), "limite": False, "tol": 0.05}
     fila = next(L for L in h03["limits"] if L["method"] == canonico)
     f_lim = float(fila["f_lim_observed"])
@@ -1848,11 +1864,13 @@ def nir_spectra(objetos, out: Path, paso=0.75):
 # Figs. companion_type_nir y companion_type_combined — la Fig. 5 con el IR
 # --------------------------------------------------------------------------
 
-def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5)):
+def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5), av_fija=True):
     """La Fig. 5 (`companion_type`) para el ajuste de plantillas de `scripts/tipo_ir_plantillas.py` a la A_V
     adoptada (la del apéndice B y la Tabla B.1): una curva por biblioteca, con su Δχ² respecto de su propio
     mínimo dividido por el χ²_ν mínimo del ajuste conjunto. El ajuste se rehace aquí con la misma función
-    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia."""
+    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia.
+    `av_fija=False` (2026-11-11): el mismo ajuste con A_V libre; el título de cada panel da entonces también la A_V
+    de la mejor plantilla."""
     from musepipe.constants import spt_code as _codigo
     from scripts import tipo_ir_plantillas as tp
 
@@ -1860,7 +1878,7 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
     fig, axes = plt.subplots(1, n, figsize=(ANCHO_DOBLE_IN, 2.35), sharey=True, squeeze=False)
     axes = axes[0]
     for i, obj in enumerate(objetos):
-        r = tp.ajuste(obj.slug, modo, av_fija=True)
+        r = tp.ajuste(obj.slug, modo, av_fija=av_fija)
         ax = axes[i]
         for j, (lib, prueba) in enumerate(r["bibliotecas"].items()):
             familia = tp.FAMILIAS[lib]
@@ -1887,7 +1905,8 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
         ax.set_xticks(ticks)
         ax.set_xticklabels(["M0", "M2", "M4", "M6", "M8", "L0", "L2", "L4"])
         ax.set_xlabel("Spectral type")
-        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}", pad=3)
+        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}"
+                     + ("" if av_fija else f", $A_V$ = {r['tipo']['av']:.1f} mag"), pad=3)
         # solo las bibliotecas: los marcadores huecos y la línea de Δχ² = 1 los explica el pie
         ax.legend(loc="upper left", handlelength=1.4, fontsize=6.5, labelspacing=0.25, borderaxespad=0.3)
     axes[0].set_ylabel(etiqueta_y)
@@ -1904,6 +1923,13 @@ def companion_type_nir(objetos, out: Path):
 def companion_type_combined(objetos, out: Path):
     """La Fig. 5 con MUSE y los espectros J/H/K publicados juntos."""
     _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)")
+
+
+def companion_type_joint(objetos, out: Path):
+    """La Fig. 5 del paper desde el 2026-11-11 (pedido del autor: el ajuste conjunto en todo): MUSE y los espectros
+    J/H/K juntos, como `companion_type_combined`, pero con A_V LIBRE (una sola para todos los espectros)."""
+    _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)",
+                               av_fija=False)
 
 
 # --------------------------------------------------------------------------
@@ -1943,9 +1969,9 @@ def _series_corner(cadenas, slug):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if d["slug"] != slug or not tb._de_la_tabla(d) or d.get("av_fija") is not None:
-            continue
+    suyas = [d for d in tb._carga(cadenas) if d["slug"] == slug and tb._de_la_tabla(d) and d.get("av_fija") is None]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} en {cadenas}")   # nunca las dos formas del peso por banda
+    for d in suyas:
         rejilla = d.get("rejilla", "btsettl")
         if rejilla in series:
             raise SystemExit(f"dos cadenas con prior de {slug} y {rejilla} en {cadenas}: pasa una sola muestra")
@@ -1962,11 +1988,12 @@ def _series_corner_datos(cadenas, slug, rejilla="btsettl"):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
-                or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
-                or d.get("r_analisis", 500) != 500 or tb._es_variante(d)):
-            continue
+    suyas = [d for d in tb._carga(cadenas)
+             if not (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
+                     or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
+                     or d.get("r_analisis", 500) != 500 or tb._es_variante(d))]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} y {rejilla} en {cadenas}")   # nunca las dos formas del peso
+    for d in suyas:
         datos = d.get("datos", "todo")
         if datos in series:
             raise SystemExit(f"dos cadenas con prior de {slug}, {rejilla} y datos {datos} en {cadenas}")
@@ -2074,6 +2101,7 @@ FIGURAS = {
     "nir_spectra": nir_spectra,
     "companion_type_nir": companion_type_nir,
     "companion_type_combined": companion_type_combined,
+    "companion_type_joint": companion_type_joint,
     "teff_corner": teff_corner,
     "teff_corner_data": teff_corner_data,
     "teff_corner_data_ames_cond": teff_corner_data_ames_cond,

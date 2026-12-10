@@ -310,11 +310,25 @@ def ventana_extra(wave, rests, extra):
     return m
 
 
-def entradas_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=None):
+#: el espectro calibrado de la estrella primaria que entrega D2 (el mismo muestreo y unidad que el del compañero)
+ESPECTRO_ESTRELLA = "spec_calibrated_psffit_star.fits"
+
+
+def espectro_estrella(rp, err_column="flux_err_total"):
+    """(flujo, error) por canal del espectro de la primaria de D2 (`ESPECTRO_ESTRELLA`), en la unidad del run."""
+    from astropy.io import fits
+    with fits.open(Path(rp.stage_dir) / ESPECTRO_ESTRELLA) as h:
+        t = h["SPECTRUM"].data
+        return np.asarray(t["flux"], float), np.asarray(t[err_column], float)
+
+
+def entradas_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=None, estrella=False):
     """Lo que entra en `fit_spectrum_from_inputs` para el segmento de MUSE: `(inputs, cfg, kernel)`, con las máscaras
     de G3, más las de H2O (`h2o`), sin las bandas de O2 `quita_o2` y con las ventanas de las líneas que se pidan
     (`ventanas_de_lineas`); `kernel(λ)` es la FWHM del degradado a R = 500. `segmento_muse` lo usa tal cual;
-    `scripts/ventanas_lineas.py` inyecta líneas en `inputs` para medir su fuga."""
+    `scripts/ventanas_lineas.py` inyecta líneas en `inputs` para medir su fuga. `estrella` (2026-11-11; False = lo de
+    siempre): el flujo y el error son los de la estrella primaria (`espectro_estrella`, la misma columna de error),
+    con las máscaras, los canales malos y la correlación entre canales del compañero (los mismos píxeles)."""
     from musepipe.models.observed import _g2_rest_wavelengths
     cfg = load_run_config(run, project_root=ROOT).config
     if quita_o2:
@@ -322,6 +336,11 @@ def entradas_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=N
     cfg, extra = ventanas_de_lineas(cfg, ventana_kms, ventana_ha_kms)
     rp = RunPaths.from_project_root(run, ROOT)
     inputs = load_fit_inputs(cfg, rp)
+    if estrella:
+        flujo, error = espectro_estrella(rp, inputs["err_column"])
+        if flujo.shape != np.shape(inputs["flux"]):
+            raise ValueError(f"{run}: el espectro de la primaria no tiene los canales del espectro del compañero")
+        inputs = {**inputs, "flux": flujo, "err": error}
     if extra:
         inputs["mask"] = inputs["mask"] | ventana_extra(inputs["wave"], _g2_rest_wavelengths(rp.table_dir), extra)
         inputs["mask_prov"] = {**inputs["mask_prov"], "ventanas_extra": [dict(halpha=h, kms=k) for h, k in extra]}
@@ -332,13 +351,13 @@ def entradas_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=N
     return inputs, cfg, (lambda w: np.sqrt(np.clip((w / R_OBJ) ** 2 - lsf ** 2, 0, None)))
 
 
-def segmento_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=None, nativo=False):
+def segmento_muse(run, h2o=True, quita_o2=(), ventana_kms=None, ventana_ha_kms=None, nativo=False, estrella=False):
     """El segmento de MUSE: el espectro de G3 con sus máscaras, más las de H2O (`h2o`). `quita_o2`: las bandas de O2
     (`O2_MUSE`) que se quitan de la máscara de G3, en una copia del config (`sin_o2`). `ventana_kms` /
     `ventana_ha_kms`: las ventanas de las líneas (`ventanas_de_lineas`; None = las del run). `nativo`: canal a
     canal (1.25 Å) y sin degradar, cada canal con su σ × √(n/n_eff), como el ajuste nativo de G3
     (`fit_spectrum_from_inputs(n_channels=1)`); sin degradar, las máscaras no crecen."""
-    inputs, cfg, kernel = entradas_muse(run, h2o, quita_o2, ventana_kms, ventana_ha_kms)
+    inputs, cfg, kernel = entradas_muse(run, h2o, quita_o2, ventana_kms, ventana_ha_kms, estrella=estrella)
     n = 1 if nativo else 12
     fs = fit_spectrum_from_inputs(inputs, n_channels=n, wave_range=cfg["g3_fit_wave_range_A"],
                                   data_kernel_fwhm_A=None if nativo else kernel)
@@ -510,12 +529,14 @@ def curvas_por_biblioteca(pls, res, escala):
 
 def preparar(slug, modo, *, av_fija=False, telurico_ir=True, h2o_muse=True, solo_binado=False,
              bibliotecas=("manara", "lateM", "xshyne"), quita_o2_muse=(), ventana_kms=None, ventana_ha_kms=None,
-             muse_nativo=False):
+             muse_nativo=False, estrella=False):
     """Plantillas, segmentos, modelos base, rejilla de A_V y A_V de la Tabla 1 de un objeto. `quita_o2_muse`: las
     bandas de O2 de G3 que no se enmascaran en MUSE (`segmento_muse(..., quita_o2=...)`); `ventana_kms` /
     `ventana_ha_kms`, las ventanas de las líneas en MUSE (None = las del run). `muse_nativo`: el segmento de MUSE
     canal a canal (`segmento_muse(..., nativo=True)`); los modelos base siguen a R = 500, así que quien lo pide
-    los rehace (`teff_bayes.modelos_base_muse_nativo`)."""
+    los rehace (`teff_bayes.modelos_base_muse_nativo`). `estrella` (2026-11-11): el segmento de MUSE es el de la
+    estrella primaria (`segmento_muse(..., estrella=True)`); el IR sigue siendo el del compañero, así que solo tiene
+    sentido con `modo="muse"` o sacando el IR del ajuste."""
     run = tir.perfil(slug)["paper"]["run"]
     cfg = load_run_config(run, project_root=ROOT).config
     lo, hi, paso = cfg["g3_atmo_av_axis"]
@@ -528,7 +549,7 @@ def preparar(slug, modo, *, av_fija=False, telurico_ir=True, h2o_muse=True, solo
         segs += segmentos_ir(slug, telurico=telurico_ir)
     if modo in ("muse", "combinado"):
         segs.append(segmento_muse(run, h2o=h2o_muse, quita_o2=quita_o2_muse, ventana_kms=ventana_kms,
-                                  ventana_ha_kms=ventana_ha_kms, nativo=muse_nativo))
+                                  ventana_ha_kms=ventana_ha_kms, nativo=muse_nativo, estrella=estrella))
     return dict(run=run, pls=pls, segs=segs, bases=modelos_base(pls, segs, solo_binado_ir=solo_binado),
                 av_axis=av_axis, av_tabla=av_tabla)
 

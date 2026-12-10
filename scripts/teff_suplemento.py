@@ -17,6 +17,12 @@ uso: python scripts/teff_suplemento.py --salida teff_corners.pdf \\
          --seccion "Fits of Table B.6" 'DIR_BT/*.json' 'DIR_DRIFT/*.json' [--seccion TITULO PATRON ...]
 Cada PATRON es un glob de json de `ajusta`, con su npz al lado; dentro de una sección, en el orden de los
 patrones y, dentro de cada patrón, alfabético. `evo_solo` no es un ajuste a los espectros y no entra.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -77,6 +83,8 @@ def descripcion(d, companero):
         lineas.append(f"Data replaced by a BT-Settl model with $T_{{\\rm eff}}$ = {v['teff']:.0f} K, "
                       f"$\\log g$ = {v['logg']:.2f}, $A_V$ = {v['av']:.1f} mag and $R$ = {v['r_rj']:.1f} $R_{{\\rm Jup}}$, "
                       f"with the noise of {companero}")
+    if d.get("banda_una_vez"):
+        lineas.append("Each near-infrared spectrum with the weight $1/N$ ($N$ spectra in its band)")
     lineas.append(f"{d['nlive']} live points, seed {d['semilla']}, "
                   f"$\\ln Z$ = {d['logz']:.1f} $\\pm$ {d['logz_err']:.1f}")
     return lineas
@@ -161,9 +169,17 @@ def portada(pdf, secciones, total):
         "samples; the titles give the median and the 16-84% interval. In the fits to templates and to injected\n"
         "models, the injected values are marked. Pages with a fixed $A_V$ do not show $A_V$; fits to the MUSE\n"
         "spectrum alone have no $r_K$. Each page gives the name of the chain, which identifies the run.")
+    # decisión 5 (2026-11-05): si alguna cadena lleva el peso por banda, la portada lo dice (y cada página también)
+    if any(d.get("banda_una_vez") for _, corridas, _ in secciones for d in corridas):
+        texto += ("\nIn the fits that use the near-infrared spectra, each of them has the weight $1/N$ in the\n"
+                  "log-likelihood, where $N$ is the number of spectra in its band (Appendix B); the fits without\n"
+                  "the weight are compared in Appendix D.12.")
+        y_extra = 0.06
+    else:
+        y_extra = 0.0
     y -= 0.05
     fig.text(0.08, y, texto, fontsize=9.5, va="top", linespacing=1.5)
-    y -= 0.21
+    y -= 0.21 + y_extra
     fig.text(0.08, y, "Contents", fontsize=12, weight="bold", va="top")
     y -= 0.035
     for i, (titulo, corridas, primera) in enumerate(secciones, 1):

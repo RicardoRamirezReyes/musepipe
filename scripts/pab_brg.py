@@ -78,6 +78,12 @@ Las cifras de hoy:
         [--json SALIDA] [--tabla SALIDA.tex]
 
 `tests/test_pab_brg.py` fija las piezas (filtro, conversión) y, con los datos, las cifras de la sesión.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 

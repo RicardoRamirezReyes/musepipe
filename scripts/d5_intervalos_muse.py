@@ -26,6 +26,12 @@ Uso (las cadenas del paper y las de las variantes, en las carpetas de la máquin
     python scripts/d5_intervalos_muse.py --project-root RAIZ_CON_RUNS --cadenas ~/muse_noche_20261024_c4/cadenas \\
         --variantes ~/muse_noche_20261029_disco/lote/res/d5 --variantes ~/muse_noche_20261030/lote/res \\
         --tex RAIZ_CON_RUNS/paper/main.tex --json salida.json
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -62,7 +68,7 @@ def quitado(d):
     if q is None or d.get("modo") != "libre" or d.get("verdad"):
         return None
     otras = {k: v for k, v in tb.VARIANTES_JSON.items() if k != "quita_muse"}
-    if any(d.get(k, v) != v for k, v in otras.items()):
+    if any(d.get(k, v) != tb.valor_paper(k, d) for k, v in otras.items()):
         return None
     return q
 
@@ -79,6 +85,7 @@ def indice_variantes(V):
         if k in out:
             raise SystemExit(f"dos cadenas para la misma configuración y `{q}`: {out[k]['_json']} y {d['_json']}")
         out[k] = d
+    tb.forma_peso(out.values(), "las variantes de `--quita-muse`")   # nunca las dos formas del peso por banda
     return out
 
 
@@ -119,6 +126,7 @@ def calcula(K, V, root, E=None, tex=None):
         E = {s: tb.entrada_margen(s, root=root) for s in tc.SLUGS}
     var = indice_variantes(V)
     impreso = d4_del_paper(tex, tc.SLUGS) if tex is not None else None
+    usadas = []   # las de referencia que se van usando: con las variantes, una sola forma del peso por banda
     res = dict(casos=[], tex=None if impreso is None else dict(iguales=True, distintos=[]))
     for s in tc.SLUGS:
         r500 = {k: v for k, v in dr.cadenas_b7(K, s).items() if not k[1]}
@@ -127,6 +135,8 @@ def calcula(K, V, root, E=None, tex=None):
             for (rj, _), porav in r500.items():
                 grupos.setdefault(dr.familia(rj), []).append(porav[av])
             ref_cad = [d for v in grupos.values() for d in v]
+            usadas += ref_cad
+            tb.forma_peso(usadas + list(var.values()), "las cadenas del paper y las variantes de `--quita-muse`")
             ref = dr.estadisticas({g: [d["etiqueta"] for d in v] for g, v in grupos.items()},
                                   {d["etiqueta"]: K.delta(d, E) for d in ref_cad},
                                   {d["etiqueta"]: d["logz"] for d in ref_cad})

@@ -67,6 +67,12 @@ Etiquetas, las del agente: **[M]** medida, **[D]** derivada con supuestos explí
 Sin `--teff-chains` no hay Tabla B.6: el punto 5 se salta y el nodo caliente de la fotosfera queda en la T_eff de
 L_bol y R. Con `--salida` se escribe `disco_cotas.json` y se guarda ahí el BT-Settl promediado
 (`btsettl_ir_R200.npz`), que se reutiliza si coincide (leer los 24 VOTables tarda ~2 min).
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -492,13 +498,13 @@ def entradas_del_objeto(obj, lit):
 
 def carga_cadenas(dirs):
     """{slug: [(rejilla, A_V, T_eff, r_K)]} de los ajustes de la Tabla B.6 (`teff_bayes._de_la_tabla`), en el orden
-    de la tabla. Medianas de la posterior."""
-    from scripts.teff_bayes import NOMBRE_REJILLA, _carga, _de_la_tabla
+    de la tabla. Medianas de la posterior. Todas con la misma forma del peso por banda (`teff_bayes.forma_peso`)."""
+    from scripts.teff_bayes import NOMBRE_REJILLA, _carga, _de_la_tabla, forma_peso
 
     out = {}
-    for d in _carga(dirs):
-        if not _de_la_tabla(d):
-            continue
+    suyas = [d for d in _carga(dirs) if _de_la_tabla(d)]
+    forma_peso(suyas, f"las cadenas de la Tabla B.6 en {list(map(str, dirs))}")   # nunca las dos formas del peso
+    for d in suyas:
         av = "prior" if d.get("av_fija") is None else float(d["av_fija"])
         out.setdefault(d["slug"], []).append(dict(
             rejilla=NOMBRE_REJILLA[d.get("rejilla", "btsettl")], av=av,
