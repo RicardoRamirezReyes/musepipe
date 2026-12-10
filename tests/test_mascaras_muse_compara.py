@@ -56,6 +56,8 @@ def _cadena(directorio, slug, rejilla="btsettl", av_fija=None, mascara=None, ven
              r_analisis=500, datos="todo", semilla=semilla, nlive=nlive, n_puntos={"MUSE": bins},
              chi2nu_mejor={"MUSE": chi},
              posterior={"der_teff": q(t), "der_logg": q(np.full(n, logg)), "av": q(a)})
+    if rejilla == "drift":
+        d["rejilla_a_aire"] = True
     if mascara is not None:
         d["mascara_muse"] = mascara
     if ventanas is not None:

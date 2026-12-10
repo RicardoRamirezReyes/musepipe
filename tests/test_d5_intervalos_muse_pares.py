@@ -31,6 +31,8 @@ def _json(**kw):
     d = dict(etiqueta="x", slug="ROXs12b", modo="libre", av="primaria", av_fija=None, rejilla="drift", datos="todo",
              r_analisis=500, nlive=1000, semilla=1)
     d.update(kw)
+    if d["rejilla"] == "drift":
+        d.setdefault("rejilla_a_aire", True)
     return d
 
 

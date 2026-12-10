@@ -28,6 +28,8 @@ def _json(etiqueta="x", logz=100.0, logz_err=0.3, teff=2700.0, **kw):
              r_analisis=500, nlive=250, semilla=0, logz=logz, logz_err=logz_err, ejes=dict(teff=[2000.0, 100.0, 11]),
              posterior=dict(der_teff=_q(teff), av=_q(3.0, 2.9, 3.1), rk=_q(0.5, 0.4, 0.6)), _json=f"{etiqueta}.json")
     d.update(kw)
+    if d["rejilla"] == "drift":
+        d.setdefault("rejilla_a_aire", True)
     return d
 
 

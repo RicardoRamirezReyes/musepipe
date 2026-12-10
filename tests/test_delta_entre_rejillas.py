@@ -188,7 +188,8 @@ def _escribe_cadena(carpeta, slug, rejilla, av, r250, teff_mu, logz, n=3000):
     post = {"teff": tb.percentiles(teff), "logg": tb.percentiles(logg), "av": tb.percentiles(avv)}
     d = dict(etiqueta=et, slug=slug, modo="libre", av="primaria", av_fija=None if av == "prior" else float(av),
              rejilla=rejilla, datos="todo", r_analisis=250 if r250 else 500, verdad=None, semilla=1, nlive=800,
-             logz=logz, logl_max=logz + 10, posterior=post)
+             logz=logz, logl_max=logz + 10, posterior=post,
+             **({"rejilla_a_aire": True} if rejilla == "drift" else {}))
     (carpeta / f"{et}.json").write_text(json.dumps(d))
     return et
 
