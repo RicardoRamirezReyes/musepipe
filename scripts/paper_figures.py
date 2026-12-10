@@ -975,7 +975,7 @@ def hbeta_limit(objetos, out: Path, metodo="psffit", media_ventana_A=45.0):
             # (con el limite del 99 % de G2 v4, que es de filtro adaptado, el cociente
             # sale por el lado menos restrictivo). Hasta el 2026-10-12 era el del
             # ajuste gaussiano, un 5 % menor en ROXs 12 b.
-            f_ha = float(ha["flux_direct"])
+            f_ha = float(ha["flux_direct"]) * _factor_linea(obj)[0]   # COPIA 02-12: × f
             esperado = f_ha / CASO_B_HA_HB
             perfil = base + _gaussiana(w[cerca], centro, esperado * escala * 1e18, lsf)
             ax.plot(w[cerca], perfil, color="#d62728", lw=1.0,
@@ -1304,6 +1304,13 @@ def injection_throughput(objetos, out: Path):
 # Fig. mdot_mass_plane — las dos restricciones en el plano Mdot-masa
 # --------------------------------------------------------------------------
 
+def _factor_linea(obj) -> tuple[float, float]:
+    """COPIA 02-12 (noche mala de ROXs 12 b): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
+    pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a."""
+    from scripts import suelo_cromosferico as sc
+    return sc.factor_linea(obj.run_id), float(obj.config["h03_lacc_lha_a"])
+
+
 def _mdot_de_este_trabajo(obj: Objeto) -> dict:
     """La medida o el limite de Mdot del objeto, leidos de G3/E3."""
     cfg = obj.config
@@ -1327,8 +1334,10 @@ def _mdot_de_este_trabajo(obj: Objeto) -> dict:
         if fila:
             lo = _o_nan(fila["err_stat_lo"])
             hi = _o_nan(fila["err_stat_hi"])
-        return {"masa_mjup": masa_mjup, "mdot": float(mdot), "limite": False,
-                "lo": lo, "hi": hi}
+        f, a = _factor_linea(obj)            # COPIA 02-12: la corrección de la noche mala (1.0 sin la variable)
+        k = f ** a
+        return {"masa_mjup": masa_mjup, "mdot": float(mdot) * k, "limite": False,
+                "lo": None if lo is None else lo * k, "hi": None if hi is None else hi * k}
 
     # Sin medida: el limite superior de E3 en el metodo canonico de D2, en la
     # fila `method` (no `combined_final`, que agrega los seis). Se cita la
@@ -1628,8 +1637,9 @@ def _entrada_extincion(obj: Objeto) -> dict:
         linea = next(r for r in obj.filas("g2_line_measurements.csv") if r["name"] == "Halpha")
         det = next(r for r in obj.filas("halpha_detection_by_method.csv")
                    if r["method"] == canonico)
-        return {"phys": phys, "f_obs": float(linea["flux_direct"]) * escala,
-                "f_mf": float(det["matched_flux"]) * escala,
+        f, _a = _factor_linea(obj)           # COPIA 02-12: el flujo de la línea × f (mdot_pub ya lleva f^a)
+        return {"phys": phys, "f_obs": float(linea["flux_direct"]) * escala * f,
+                "f_mf": float(det["matched_flux"]) * escala * f,
                 "mdot_pub": float(mdot_pub), "limite": False, "tol": 0.05}
     fila = next(L for L in h03["limits"] if L["method"] == canonico)
     f_lim = float(fila["f_lim_observed"])

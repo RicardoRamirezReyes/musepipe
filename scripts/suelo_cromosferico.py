@@ -39,6 +39,19 @@ def suelo(teff_k: float) -> float:
     return MANARA13["A"] * math.log10(teff_k) + MANARA13["B"]
 
 
+def factor_linea(run_id: str) -> float:
+    """Factor de calibración de la línea detectada de un run, declarado en la variable de entorno
+    `MUSE_FACTOR_LINEA` («RUN:factor[,RUN:factor]»). Sin ella, 1.0: el resultado de hoy. COPIA del 02-12 (autor:
+    «sí, aplica la corrección de la noche mala»): para ROXs 12 b, 1/0.95556, la recuperación de una línea inyectada con
+    la PSF real en el cubo del paper (~/muse_sesion_20261124/inyeccion_porexp/e1_lectura.json)."""
+    import os
+    for par in filter(None, os.environ.get("MUSE_FACTOR_LINEA", "").split(",")):
+        r, f = par.rsplit(":", 1)
+        if r.strip() == run_id:
+            return float(f)
+    return 1.0
+
+
 def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
     """L_acc de la Hα (L_sol) del run, con la relación estelar, y si es medida o cota.
 
@@ -52,7 +65,12 @@ def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
     rd = root / "runs" / run_id / "stages"
     g3 = json.loads((rd / "stage_g3_qc.json").read_text())
     if g3.get("mdot_label") != "upper_limit":
-        return float(g3["combined_accretion"]["l_acc_lsun"]), "detection"
+        lacc = float(g3["combined_accretion"]["l_acc_lsun"])
+        f = factor_linea(run_id)
+        if f != 1.0:        # el flujo de la línea × f → L_acc × f^a (relación L_acc–L_Hα del run)
+            cfg = load_run_config(run_id, project_root=root).config
+            lacc *= f ** float(cfg["h03_lacc_lha_a"])
+        return lacc, "detection"
     cfg = load_run_config(run_id, project_root=root).config
     canon = json.loads((rd / "stage_x11_qc.json").read_text())["canonical_method"]
     h3 = json.loads((rd / "stage_h03_qc.json").read_text())
