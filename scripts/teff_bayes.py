@@ -139,6 +139,12 @@ de `scripts/cadenas_con_peso.py` (cada cadena del paper que ve el IR cambiada po
 etiqueta de la original); las carpetas de siempre dan la forma sin peso, que el paper también da. `forma_peso` se
 para si un conjunto mezcla las dos.
 
+**El exceso de polvo también en MUSE es la forma del paper** (decisión del autor del 2026-11-14, «Sí, en todos»: el
+término de polvo entra en todos los ajustes). Igual que el peso: `polvo_en_muse` salió de `VARIANTES_JSON` y está en
+`CLAVES_JSON`, el `Modelo` sigue sin el término por defecto, y la forma la da el conjunto de cadenas, el de
+`scripts/cadenas_polvo_muse.py` (cada cadena que puede llevarlo cambiada por su gemela con `--polvo-en-muse`, con la
+etiqueta de la original). `forma_polvo` se para si un conjunto mezcla las dos, y `forma_peso` la llama.
+
 `--cov-banda` (pedido del autor del 2026-11-02, «prepara la opción y la prueba con plantillas») cambia la verosimilitud
 diagonal por una gaussiana con covarianza, banda a banda (MUSE, J, H, K). Sin la opción, el error del modelo, f_b·m,
 es independiente píxel a píxel; pero la diferencia entre el modelo y el espectro varía suave con λ, y es la misma en
@@ -473,7 +479,7 @@ INTERVALOS_MUSE = {"extremos": ((6300.0, 6900.0), (9000.0, 9350.0)), "azul": ((6
 VARIANTES_JSON = {"mascara_muse": "paper", "ventana_lineas_kms": None, "ventana_halpha_kms": None,
                   "rk_fijo": None, "td_rango": None, "quita_muse": None, "inyecta_polvo": None, "muse_nativo": False,
                   "ens_vr": None, "ruido_de": None, "anclas_ir": None, "quita_ir": None, "pendiente_ir": None,
-                  "cov_banda": False, "solo_pares": False, "polvo_en_muse": False, "estrella": False}
+                  "cov_banda": False, "solo_pares": False, "estrella": False}
 #: `--cov-banda` (2026-11-02): el rango (Å) del prior log-uniforme de la longitud de correlación ℓ_b del error del
 #: modelo. Abajo, 1 Å deja la covarianza casi diagonal (los píxeles están a ≥ 15 Å); arriba, 1000 Å es menos que la
 #: anchura de cada banda, para que el proceso no sea solo un factor de escala más (que se comería el anclaje a la
@@ -496,7 +502,10 @@ CLAVES_JSON = frozenset({
     "fraccion_en_rejilla", "teff", "logg", "r_rj", "masa_mjup",
     # el peso por banda: la forma de referencia desde el 2026-11-05 (decisión 5); la da el conjunto de cadenas
     # (`forma_peso`), no esta lista
-    "banda_una_vez"})
+    "banda_una_vez",
+    # el exceso de polvo también en MUSE: decisión del autor del 2026-11-14 («Sí, en todos»); como el peso, la forma
+    # la da el conjunto de cadenas (`forma_polvo`, que `forma_peso` llama), no esta lista
+    "polvo_en_muse"})
 #: el muestreador de `corre` (la procedencia de cada corrida los guarda)
 MUESTREO = dict(sample="rslice", bound="multi", dlogz=0.5)
 
@@ -1829,12 +1838,45 @@ def le_cambia_el_peso(d):
     return d.get("datos", "todo") != "muse" and d.get("modo") != "evo_solo"
 
 
-def forma_peso(ds, donde="las cadenas"):
+#: las dos formas del exceso de polvo (decisión del autor del 2026-11-14, «Sí, en todos»): también en MUSE, la que
+#: el paper adopta; solo en el IR, la de antes
+CON_POLVO_MUSE, SIN_POLVO_MUSE = "polvo también en MUSE", "polvo solo en el IR"
+
+
+def le_cambia_el_polvo(d):
+    """¿Puede llevar esta cadena el exceso de polvo en MUSE? Solo si ajusta los dos brazos con r_K (libre o fija
+    distinta de cero): es lo que `valida_lote_20261111` admite para `polvo_en_muse`. No en `evo_solo`."""
+    return (d.get("datos", "todo") == "todo" and d.get("modo") != "evo_solo"
+            and not (d.get("rk_fijo") is not None and d.get("rk_fijo") == 0))
+
+
+def forma_polvo(ds, donde="las cadenas"):
+    """La forma de un conjunto de cadenas respecto al exceso de polvo: `CON_POLVO_MUSE` si todas las que pueden
+    llevarlo en MUSE (`le_cambia_el_polvo`) lo llevan, `SIN_POLVO_MUSE` si ninguna, None si ninguna puede. Si las
+    mezcla, SystemExit, como `forma_peso` con el peso: una cifra del paper nunca combina las dos formas. Pasaría si a
+    un script se le dan a la vez las carpetas de las dos, o si a `cadenas_polvo_muse.py` le faltó una gemela."""
+    ds = list(ds)
+    con = [d for d in ds if le_cambia_el_polvo(d) and d.get("polvo_en_muse")]
+    sin = [d for d in ds if le_cambia_el_polvo(d) and not d.get("polvo_en_muse")]
+    if con and sin:
+        ej = lambda xs: ", ".join(str(d.get("etiqueta")) for d in xs[:3])  # noqa: E731
+        raise SystemExit(f"{donde}: mezclan las dos formas del exceso de polvo ({len(con)} con polvo en MUSE, p. ej. "
+                         f"{ej(con)}; {len(sin)} sin él, p. ej. {ej(sin)})")
+    return CON_POLVO_MUSE if con else SIN_POLVO_MUSE if sin else None
+
+
+def forma_peso(ds, donde="las cadenas", mezcla_polvo=False):
     """La forma de un conjunto de cadenas respecto al peso por banda: `CON_PESO` si todas las que ven el IR llevan
     `banda_una_vez`, `SIN_PESO` si ninguna, None si ninguna ve el IR. Si las mezcla, SystemExit: una cifra del paper
     nunca combina las dos formas. Pasaría si a un script se le dan a la vez las carpetas de las dos, o si a
-    `cadenas_con_peso.py` le faltó una gemela y una carpeta de siempre rellena el hueco."""
+    `cadenas_con_peso.py` le faltó una gemela y una carpeta de siempre rellena el hueco.
+
+    Comprueba también la forma del exceso de polvo (`forma_polvo`, 2026-11-14), para que todos los scripts que ya la
+    llaman queden protegidos sin tocarlos; solo una comparación hecha a propósito entre las dos formas (la del D.14,
+    `polvo_en_muse_compara.py`) pasa `mezcla_polvo=True`."""
     ds = list(ds)
+    if not mezcla_polvo:
+        forma_polvo(ds, donde)
     con = [d for d in ds if le_cambia_el_peso(d) and d.get("banda_una_vez")]
     sin = [d for d in ds if le_cambia_el_peso(d) and not d.get("banda_una_vez")]
     if con and sin:

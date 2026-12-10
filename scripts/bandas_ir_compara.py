@@ -242,6 +242,8 @@ def indice(K, V, propias):
             if k in out and out[k]["_json"] != d["_json"]:
                 raise SystemExit(f"dos cadenas con la clave {k}: {out[k]['_json']} y {d['_json']}")
             out[k] = d
+    # las cuatro formas mezclan el peso a propósito, pero nunca las dos formas del exceso de polvo (2026-11-14)
+    tb.forma_polvo(out.values(), "las cadenas del D.12")
     return out
 
 

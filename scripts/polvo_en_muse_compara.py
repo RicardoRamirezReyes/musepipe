@@ -62,7 +62,9 @@ def calcula(referencias, variantes, entradas):
     objeto, rejilla y A_V, y las etiquetas que no tienen referencia."""
     ref = {}
     for d in referencias.values():
-        if not tb._es_variante(d):
+        # desde el 2026-11-14 `polvo_en_muse` no es una variante (es la forma del paper): una referencia es una cadena
+        # sin variantes y SIN el polvo en MUSE
+        if not tb._es_variante(d) and not d.get("polvo_en_muse"):
             ref.setdefault(mc.clave(d), d)
     parejas, sin_pareja = [], []
     for d in variantes.values():
@@ -72,7 +74,7 @@ def calcula(referencias, variantes, entradas):
         if r is None:
             sin_pareja.append(d["etiqueta"])
             continue
-        tb.forma_peso([r, d], "una cadena con el polvo en MUSE y su referencia")
+        tb.forma_peso([r, d], "una cadena con el polvo en MUSE y su referencia", mezcla_polvo=True)
         a, b = _lado(r, entradas[d["slug"]]), _lado(d, entradas[d["slug"]])
         parejas.append(dict(slug=d["slug"], rejilla=d.get("rejilla", "btsettl"), av_fija=d.get("av_fija"), sin=a, con=b,
                             dlnz=None if a["logz"] is None or b["logz"] is None else b["logz"] - a["logz"]))

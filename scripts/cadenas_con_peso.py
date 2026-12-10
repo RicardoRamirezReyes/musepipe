@@ -74,7 +74,10 @@ FUERA = ("comprobaciones", "humo", "tmp")
 #: `teff_bayes.VARIANTES_JSON`). `degrada` falta en las cadenas viejas y en las rejillas sin degradado: cuadratura.
 CONFIG = {"slug": None, "run": None, "modo": None, "av": None, "av_fija": None, "rejilla": "btsettl",
           "datos": "todo", "r_analisis": 500, "degrada": "cuadratura", "tracks": None, "nlive": None,
-          "semilla": None, "verdad": None}
+          "semilla": None, "verdad": None,
+          # desde el 2026-11-14 `polvo_en_muse` no está en `VARIANTES_JSON`: la gemela con peso tiene que tener el
+          # mismo que la original
+          "polvo_en_muse": False}
 PIEZA = "_bandaunavez"
 
 

@@ -46,10 +46,15 @@ class ReglasTests(unittest.TestCase):
                          "X_libre_avprimaria_avfija1.8_bandaunavez_polvomuse_s1")
         self.assertEqual(tb.etiqueta_de(_args(rejilla="btsettl_caliente", datos="muse", estrella=True)),
                          "X_btsettl_caliente_libre_avprimaria_solomuse_estrella_s1")
-        for k in ("solo_pares", "polvo_en_muse", "estrella"):
+        for k in ("solo_pares", "estrella"):
             self.assertIs(tb.VARIANTES_JSON[k], False)
             self.assertIs(getattr(tb.Modelo, k), False)                           # el valor por defecto de la clase
             self.assertTrue(tb._es_variante({"modo": "libre", "av": "primaria", k: True}), k)
+        # polvo_en_muse: forma del paper (autor, 2026-11-14, «Sí, en todos»; cambio de este test autorizado por él)
+        self.assertNotIn("polvo_en_muse", tb.VARIANTES_JSON)
+        self.assertIn("polvo_en_muse", tb.CLAVES_JSON)
+        self.assertIs(tb.Modelo.polvo_en_muse, False)
+        self.assertFalse(tb._es_variante({"modo": "libre", "av": "primaria", "polvo_en_muse": True}))
         self.assertIn("btsettl_caliente", tb.REJILLAS)
         self.assertLess(tb.R_ESTRELLA_RJ[0], tb.R_ESTRELLA_RJ[1])
 
