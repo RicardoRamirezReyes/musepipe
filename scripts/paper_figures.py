@@ -975,7 +975,7 @@ def hbeta_limit(objetos, out: Path, metodo="psffit", media_ventana_A=45.0):
             # (con el limite del 99 % de G2 v4, que es de filtro adaptado, el cociente
             # sale por el lado menos restrictivo). Hasta el 2026-10-12 era el del
             # ajuste gaussiano, un 5 % menor en ROXs 12 b.
-            f_ha = float(ha["flux_direct"]) * _factor_linea(obj)[0]   # COPIA 02-12: × f
+            f_ha = float(ha["flux_direct"]) * _factor_linea(obj)[0]   # × el factor de la línea (MUSE_FACTOR_LINEA)
             esperado = f_ha / CASO_B_HA_HB
             perfil = base + _gaussiana(w[cerca], centro, esperado * escala * 1e18, lsf)
             ax.plot(w[cerca], perfil, color="#d62728", lw=1.0,
@@ -1305,7 +1305,7 @@ def injection_throughput(objetos, out: Path):
 # --------------------------------------------------------------------------
 
 def _factor_linea(obj) -> tuple[float, float]:
-    """COPIA 02-12 (noche mala de ROXs 12 b): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
+    """Noche mala de ROXs 12 b (2026-12-02): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
     pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a."""
     from scripts import suelo_cromosferico as sc
     return sc.factor_linea(obj.run_id), float(obj.config["h03_lacc_lha_a"])
@@ -1334,7 +1334,7 @@ def _mdot_de_este_trabajo(obj: Objeto) -> dict:
         if fila:
             lo = _o_nan(fila["err_stat_lo"])
             hi = _o_nan(fila["err_stat_hi"])
-        f, a = _factor_linea(obj)            # COPIA 02-12: la corrección de la noche mala (1.0 sin la variable)
+        f, a = _factor_linea(obj)            # la corrección de la noche mala (1.0 sin la variable)
         k = f ** a
         return {"masa_mjup": masa_mjup, "mdot": float(mdot) * k, "limite": False,
                 "lo": None if lo is None else lo * k, "hi": None if hi is None else hi * k}

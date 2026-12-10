@@ -1896,8 +1896,7 @@ def valor_paper(k, d):
     """El valor del paper de la clave `k` de `VARIANTES_JSON` para la cadena `d`. Es el de `VARIANTES_JSON` salvo en
     `rejilla_a_aire`: decisión C2 del autor (2026-11-20, «todos los ajustes en aire») con la regla por rejilla
     (2026-11-26): verdadero en una rejilla en vacío (`MARCO_REJILLA`: DRIFT-PHOENIX, Diamondback) y falso en las demás.
-    Una cadena DRIFT o Diamondback en vacío, lleve o no la clave, es así una variante, y no entra en las tablas.
-    [COPIA DE LECTURA del 26-11, ~/muse_sesion_20261126/lectura/codigo; en main, con su PR y los «sí» de los tests.]"""
+    Una cadena DRIFT o Diamondback en vacío, lleve o no la clave, es así una variante, y no entra en las tablas."""
     if k == "rejilla_a_aire":
         return MARCO_REJILLA.get(d.get("rejilla", "btsettl")) == "vacuum"
     return VARIANTES_JSON[k]

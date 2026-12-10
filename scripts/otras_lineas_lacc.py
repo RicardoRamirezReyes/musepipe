@@ -257,7 +257,7 @@ def objeto(obj, manara: dict) -> dict:
     filas = {r["name"]: r for r in obj.filas("g2_line_measurements.csv")}
     g3 = obj.qc("stage_g3_qc.json")["combined_accretion"]
     lacc_ha = float(g3["l_acc_lsun"])
-    from scripts import suelo_cromosferico as _sc            # COPIA 02-12: el factor de la línea (MUSE_FACTOR_LINEA)
+    from scripts import suelo_cromosferico as _sc            # noche mala de ROXs 12 b: el factor de la línea (MUSE_FACTOR_LINEA)
     _f = _sc.factor_linea(obj.run_id) if hasattr(obj, "run_id") else 1.0
     if _f != 1.0:
         lacc_ha *= _f ** 1.13                                   # relación L_acc–L_Hα del run (h03_lacc_lha_a = 1.13)
