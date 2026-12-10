@@ -163,6 +163,16 @@ etiqueta lleva `covbanda` y el json `cov_banda`; no entra en las tablas. En la p
 que `--banda-una-vez` el cambio entre disfraces de ATMO, porque en una banda con un solo espectro ℓ_b sube a ~600 Å y
 el proceso se come la forma de la banda, que lleva información de la T.
 
+`--rejilla-a-aire` (pedido del autor del 2026-11-09, «corrige teff_bayes y lanza las cadenas de DRIFT y Diamondback»;
+todo a aire) lleva una rejilla en VACÍO al aire, en los dos brazos, antes de degradarla (`rejilla_a_aire`). MUSE da λ
+en aire, y sin la opción `teff_bayes` no convierte nada: DRIFT-PHOENIX y Sonora Diamondback, en vacío, quedan corridas
+~2 Å frente a MUSE (1.6–2.6 Å en 6300–9350; `docs/2026-11-09_rejillas_en_vacio.md`). El marco del IR (Hayoz et al.
+2026) no está dicho ni se puede medir con el ajuste; BT-Settl y las demás rejillas en aire ya lo comparan como aire,
+así que llevar las de vacío al aire hace que todas supongan lo mismo. El marco de cada rejilla está MEDIDO, no leído de
+sus metadatos (`MARCO_REJILLA`): la opción solo vale con una rejilla en vacío (`valida_rejilla_a_aire`); en una en aire
+no cambiaría nada, y en una de marco no medido (SPHINX, ATMO) no se sabe qué convertir. La etiqueta lleva `aire` y el
+json `rejilla_a_aire`; no entra en las tablas.
+
 Qué cadenas entran en las tablas del paper (`_de_la_tabla`, `_de_rejillas`) lo decide una lista BLANCA
 (`_es_variante`): ni las variantes de `VARIANTES_JSON` ni una cadena con una clave del json que este código no
 conozca (`CLAVES_JSON`). Así una opción nueva no entra por olvido en la Tabla B.6, la B.7, `disco_cotas` o el
@@ -282,6 +292,43 @@ REJILLAS.update({
     "btsettl_bin": dict(dir=Path("/mnt/2TB/IR_Data/atmo2020/npz_btsettl_bin"), teff=(2000.0, 100.0, 13),
                         logg=(2.5, 0.5, 6), nombre="BT-Settl con el muestreo de ATMO", nu_bin_cm=10.0),
 })
+#: el marco de λ de cada rejilla («air» / «vacuum», como `musepipe.models.airvac`), MEDIDO y no leído de los
+#: metadatos de sus nodos (todos dicen «vacuum (synthetic)»): núcleos de líneas y correlación contra BT-Settl en el
+#: óptico (auditoría del 2026-10-20, `docs/2026-10-20_btsettl_en_aire.md`) y en el IR (K I en J y la cabeza de banda
+#: del CO, 2026-11-08; `docs/2026-11-09_rejillas_en_vacio.md`). None: no medido (SPHINX y ATMO, con 15–48 Å por
+#: punto). `btsettl_bin` es BT-Settl promediado en bandas: aire por construcción. Lo lee `--rejilla-a-aire`.
+MARCO_REJILLA = {"btsettl": "air", "bt_dusty": "air", "ames_dusty": "air", "ames_cond": "air", "btsettl_bin": "air",
+                 "drift": "vacuum",
+                 **{f"diamondback{d}_{f}": "vacuum" for d in ("", "1600") for f in ("f1", "f2", "f3", "f4", "f8", "nc")},
+                 "sphinx": None, "atmo_ceq": None, "atmo_ceq1500": None, "btsettl_caliente": None}
+
+
+def valida_rejilla_a_aire(rejilla_a_aire, rejilla="btsettl"):
+    """Rechaza, antes de leer nada, `rejilla_a_aire` con una rejilla que no esté en vacío: en aire no cambia nada, y
+    sin marco medido (SPHINX, ATMO) no se sabe qué convertir."""
+    if not rejilla_a_aire:
+        return
+    marco = MARCO_REJILLA.get(rejilla)
+    if marco != "vacuum":
+        raise ValueError(f"rejilla_a_aire: {rejilla} " + ("ya está en aire: la opción no cambiaría nada"
+                                                          if marco == "air" else "no tiene el marco medido")
+                         + "; solo vale con una rejilla en vacío (`MARCO_REJILLA`)")
+
+
+def rejilla_a_aire(pls):
+    """Los modelos de `ajuste_conjunto.modelos_btsettl` con la λ de los dos brazos de vacío a aire
+    (`musepipe.models.airvac.vacuum_to_air`, Morton 2000), antes de degradarlos. Copias: `pls` no cambia."""
+    from musepipe.models.airvac import vacuum_to_air
+    out = []
+    for t in pls:
+        t = dict(t)
+        for brazo in ("vis", "nir"):
+            w, f = t[brazo]
+            t[brazo] = (vacuum_to_air(w), f)
+        out.append(t)
+    return out
+
+
 #: varianza (en unidades de W², W = ancho de banda en Å) que el muestreo de ATMO ya trae, tras la interpolación
 #: lineal a 1 Å de `ajuste_conjunto.modelos_btsettl`: la caja de la banda (W²/12) más la interpolación lineal
 #: (W²/6). Se resta en cuadratura de la gaussiana de R = 500 (`--degrada cuadratura`); `ingenua` trata la rejilla
@@ -479,7 +526,7 @@ INTERVALOS_MUSE = {"extremos": ((6300.0, 6900.0), (9000.0, 9350.0)), "azul": ((6
 VARIANTES_JSON = {"mascara_muse": "paper", "ventana_lineas_kms": None, "ventana_halpha_kms": None,
                   "rk_fijo": None, "td_rango": None, "quita_muse": None, "inyecta_polvo": None, "muse_nativo": False,
                   "ens_vr": None, "ruido_de": None, "anclas_ir": None, "quita_ir": None, "pendiente_ir": None,
-                  "cov_banda": False, "solo_pares": False, "estrella": False}
+                  "cov_banda": False, "solo_pares": False, "estrella": False, "rejilla_a_aire": False}
 #: `--cov-banda` (2026-11-02): el rango (Å) del prior log-uniforme de la longitud de correlación ℓ_b del error del
 #: modelo. Abajo, 1 Å deja la covarianza casi diagonal (los píxeles están a ≥ 15 Å); arriba, 1000 Å es menos que la
 #: anchura de cada banda, para que el proceso no sea solo un factor de escala más (que se comería el anclaje a la
@@ -614,7 +661,8 @@ def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, vent
 
 
 def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None,
-             ventana_halpha=None, quita_muse=None, muse_nativo=False, solo_pares=False, estrella=False):
+             ventana_halpha=None, quita_muse=None, muse_nativo=False, solo_pares=False, estrella=False,
+             a_aire=False):
     """Como `ajuste_conjunto.preparar(..., btsettl=DIR)` pero con los rangos de la rejilla elegida (aquel fija
     2000–3200 K y log g 2.5–4.5): segmentos en cgs, modelos base por segmento y `Conjunto` (píxeles comunes).
 
@@ -635,7 +683,9 @@ def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ve
     convolucionado con la LSF de MUSE del run (`h01_lsf_fwhm_A`, la de G3; `modelos_base_muse_nativo`); el IR, a
     R = 500. Las combinaciones sin sentido las rechaza antes `valida_muse_nativo`.
     `solo_pares`: a R = 500, solo los píxeles que R = 250 juntaría de a dos (`_solo_pares`). `estrella`: el segmento
-    de MUSE es el de la estrella primaria (`tipo_ir_plantillas.segmento_muse(..., estrella=True)`)."""
+    de MUSE es el de la estrella primaria (`tipo_ir_plantillas.segmento_muse(..., estrella=True)`).
+    `a_aire` (`--rejilla-a-aire`): la λ de los dos brazos de la rejilla, de vacío a aire (`rejilla_a_aire`), antes
+    de todo lo demás; la valida antes `valida_rejilla_a_aire`."""
     from scripts import ajuste_conjunto as aj
     from scripts import tipo_ir_plantillas as tp
     if degrada not in DEGRADA:
@@ -646,6 +696,8 @@ def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ve
     g0, dg, ng = R["logg"]
     p["pls"] = aj.modelos_btsettl(R["dir"], teff=(t0, t0 + (nt - 1) * dt), logg=(g0, g0 + (ng - 1) * dg),
                                   paso_vis_A=PASO_NATIVO_A if muse_nativo else None)
+    if a_aire:
+        p["pls"] = rejilla_a_aire(p["pls"])
     if muse_nativo:
         from musepipe.config import load_run_config
         lsf = float(load_run_config(p["run"], project_root=ROOT).config["h01_lsf_fwhm_A"])
@@ -918,13 +970,14 @@ class Modelo:
     solo_pares = False
     polvo_en_muse = False
     estrella = False
+    rejilla_a_aire = False
 
     def __init__(self, slug, modo="libre", av="primaria", tracks="ATMO2020", inyecta_bt=None, plantilla=None,
                  av_inyectada=None, semilla=0, av_fija=None, rejilla="btsettl", dir_rejilla=None, datos="todo",
                  r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None, ventana_halpha=None,
                  rk_fijo=None, td_rango=None, quita_muse=None, inyecta_polvo=None, muse_nativo=False, ens_vr=None,
                  ruido_de=None, anclas_ir=None, quita_ir=None, pendiente_ir=None, banda_una_vez=False,
-                 cov_banda=False, solo_pares=False, polvo_en_muse=False, estrella=False):
+                 cov_banda=False, solo_pares=False, polvo_en_muse=False, estrella=False, rejilla_a_aire=False):
         """`solo_pares`, `polvo_en_muse` y `estrella` (2026-11-11; False = lo de siempre). `solo_pares`: a R = 500,
         solo los píxeles que el ajuste a R = 250 junta de a dos (`_solo_pares`). `polvo_en_muse`: el exceso de polvo
         r_K · F(2.2 µm) · B_λ(T_d)/B_2.2(T_d) entra también en el espectro MUSE (en las cadenas del paper, solo en el
@@ -969,6 +1022,9 @@ class Modelo:
         valida_lote_20261111(solo_pares, polvo_en_muse, estrella, datos, _r250(rejilla, r250), muse_nativo, rk_fijo,
                              plantilla, inyecta_bt)
         self.solo_pares, self.polvo_en_muse, self.estrella = bool(solo_pares), bool(polvo_en_muse), bool(estrella)
+        # `rejilla_a_aire` (2026-11-09, PR #157): la λ de los dos brazos de una rejilla en vacío, al aire
+        valida_rejilla_a_aire(rejilla_a_aire, rejilla)
+        self.rejilla_a_aire = bool(rejilla_a_aire)
         self.pendiente_ir = None if pendiente_ir is None else float(pendiente_ir)
         self.banda_una_vez = bool(banda_una_vez)
         self.cov_banda = bool(cov_banda)
@@ -996,7 +1052,8 @@ class Modelo:
         self.ventana_lineas, self.ventana_halpha = ventana_lineas, ventana_halpha
         p, conj = _prepara(slug, R, r250=self.r_analisis == 250, degrada=degrada, mascara_muse=mascara_muse,
                            ventana_lineas=ventana_lineas, ventana_halpha=ventana_halpha, quita_muse=quita_muse,
-                           muse_nativo=self.muse_nativo, solo_pares=self.solo_pares, estrella=self.estrella)
+                           muse_nativo=self.muse_nativo, solo_pares=self.solo_pares, estrella=self.estrella,
+                           a_aire=self.rejilla_a_aire)
         self.run = p["run"]
         cfg = load_run_config(self.run, project_root=ROOT).config
         self.cfg = cfg
@@ -1425,8 +1482,8 @@ def etiqueta_de(a):
     (`--inyecta-polvo`). `muse-nativo` (`--muse-nativo`) va justo detrás de `r250` / `ingenua`, y `ens-vr` (`--ens-vr`)
     detrás de él. `ruido-<SLUG>` (`--ruido-de`) va detrás de los datos de prueba (`pl-…` / `bt-…`), y `anclas-<BANDAS>`
     (`--anclas-ir`) detrás de él, y `quitair-<SEGS>` (`--quita-ir`, en orden alfabético) detrás, y `pendir<ANCHO>`
-    (`--pendiente-ir`) detrás, y `bandaunavez` (`--banda-una-vez`) detrás, y `covbanda` (`--cov-banda`) detrás. Las
-    del 2026-11-11: `estrella` (`--estrella`) detrás de `solomuse`, `solopares` (`--solo-pares`) donde iría `r250`, y
+    (`--pendiente-ir`) detrás, y `bandaunavez` (`--banda-una-vez`) detrás, y `covbanda` (`--cov-banda`) detrás, y
+    `aire` (`--rejilla-a-aire`) detrás. Las del 2026-11-11: `estrella` (`--estrella`) detrás de `solomuse`, `solopares` (`--solo-pares`) donde iría `r250`, y
     `polvomuse` (`--polvo-en-muse`) justo antes de la semilla. Las opciones se leen con `getattr`, así que vale un
     `Namespace` sin las nuevas."""
     degrada = getattr(a, "degrada", "cuadratura")
@@ -1441,6 +1498,7 @@ def etiqueta_de(a):
     pend = getattr(a, "pendiente_ir", None)
     una = getattr(a, "banda_una_vez", False)
     cov = getattr(a, "cov_banda", False)
+    aire = getattr(a, "rejilla_a_aire", False)
     pares, pmuse, estrella = (getattr(a, k, False) for k in ("solo_pares", "polvo_en_muse", "estrella"))
     return a.etiqueta or "_".join(x for x in (a.slug, a.rejilla if a.rejilla != "btsettl" else None, a.modo, a.tracks if a.modo != "libre" else None, f"av{a.av}",
                                               f"pl-{a.plantilla}" if a.plantilla else None,
@@ -1452,6 +1510,7 @@ def etiqueta_de(a):
                                               f"pendir{pend:g}" if pend is not None else None,
                                               "bandaunavez" if una else None,
                                               "covbanda" if cov else None,
+                                              "aire" if aire else None,
                                               f"solo{a.datos}" if a.datos != "todo" else None,
                                               "estrella" if estrella else None,
                                               "r250" if _r250(a.rejilla, a.r250) else None,
@@ -1525,6 +1584,7 @@ def ajusta(a):
     pend = getattr(a, "pendiente_ir", None)
     una = bool(getattr(a, "banda_una_vez", False))
     cov = bool(getattr(a, "cov_banda", False))
+    aire = bool(getattr(a, "rejilla_a_aire", False))
     pares, pmuse, estrella = (bool(getattr(a, k, False)) for k in ("solo_pares", "polvo_en_muse", "estrella"))
     et = etiqueta_de(a)
     # nunca sobre una corrida que ya está (una cadena tarda horas y otra con la misma etiqueta la taparía): se
@@ -1555,7 +1615,8 @@ def ajusta(a):
                      **({"cov_banda": True} if cov else {}),
                      **({"solo_pares": True} if pares else {}),
                      **({"polvo_en_muse": True} if pmuse else {}),
-                     **({"estrella": True} if estrella else {}))
+                     **({"estrella": True} if estrella else {}),
+                     **({"rejilla_a_aire": True} if aire else {}))
         r = corre(mod, a.nlive, a.semilla)
         eq, der = r["muestras"], r["derivadas"]
         post = {k: percentiles(eq[:, i]) for i, k in enumerate(mod.nombres)}
@@ -1585,6 +1646,8 @@ def ajusta(a):
                    **({"solo_pares": True} if pares else {}),
                    **({"polvo_en_muse": True} if pmuse else {}),
                    **({"estrella": True} if estrella else {}),
+                   # la rejilla en vacío llevada a aire en los dos brazos (en `VARIANTES_JSON`)
+                   **({"rejilla_a_aire": True} if aire else {}),
                    # en qué bandas del IR va anclada la escala, si no en las que declara el objeto (en `VARIANTES_JSON`)
                    **({"anclas_ir": anclas} if anclas else {}),
                    # los segmentos del IR que salen de la verosimilitud, en orden alfabético (en `VARIANTES_JSON`)
@@ -2101,7 +2164,8 @@ def modelo_de_cadena(d, dir_rejilla=None):
                  anclas_ir=d.get("anclas_ir"), quita_ir=d.get("quita_ir"), pendiente_ir=d.get("pendiente_ir"),
                  banda_una_vez=bool(d.get("banda_una_vez", False)), cov_banda=bool(d.get("cov_banda", False)),
                  solo_pares=bool(d.get("solo_pares", False)), polvo_en_muse=bool(d.get("polvo_en_muse", False)),
-                 estrella=bool(d.get("estrella", False)))
+                 estrella=bool(d.get("estrella", False)),
+                 **({"rejilla_a_aire": True} if d.get("rejilla_a_aire") else {}))
     return mod, np.array([d["mejor"][k] for k in mod.nombres])
 
 
@@ -2249,6 +2313,9 @@ def main(argv=None):
                     help="ajusta el espectro MUSE de la estrella primaria (el de D2) en vez del del compañero; pide "
                          "--datos muse y una rejilla que cubra su temperatura (btsettl_caliente); la etiqueta lleva "
                          "`estrella`")
+    aa.add_argument("--rejilla-a-aire", action="store_true",
+                    help="lleva una rejilla en vacío (DRIFT, Diamondback; `MARCO_REJILLA`) al aire en los dos "
+                         "brazos antes de degradarla, como MUSE; la etiqueta lleva `aire`")
     aa.add_argument("--etiqueta", default=None)
     aa.add_argument("--salida", type=Path, required=True)
     ar = sub.add_parser("resume", help="tablas y margen cromosférico de uno o varios directorios de `ajusta`",
