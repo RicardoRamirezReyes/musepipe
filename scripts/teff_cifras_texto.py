@@ -771,6 +771,20 @@ class Calculo:
         r["dispersion_plantillas"] = dict(max_resto=max(resto), par_discrepante=list(peor),
                                           spt_par=cal[(O1, "btsettl", peor[0])]["spt"],
                                           par_discrepante_dif=[min(pares[peor]), max(pares[peor])])
+        # 2026-12-14 (texto de la 3.ª auditoría): «up to 110 K in most cases, and by 240--290 K for templates of
+        # types M8 and M9 (one M8 template with DRIFT-PHOENIX, 240 K, and one pair of M9 templates, 290 K)»: la
+        # mayor diferencia del resto, qué es, y la mayor sin ella
+        etq = [(abs(cal[(O1, rej, p)]["teff"] - cal[(O2, rej, p)]["teff"]), "misma", rej, p)
+               for rej in ("btsettl", "drift") for p in PLANTILLAS]
+        etq += [(x, "par", rej, k[0]) for k, v in pares.items() if k != peor
+                for x, (s, rej) in zip(v, [(s, rej) for s in SLUGS for rej in ("btsettl", "drift")])]
+        etq.sort(key=lambda e: -e[0])
+        r["dispersion_plantillas"].update(
+            mayor_resto=dict(valor=etq[0][0], clase=etq[0][1], rejilla=etq[0][2], spt=cal[(O1, "btsettl", etq[0][3])]["spt"]),
+            max_resto_sin_el_mayor=etq[1][0])
+        # «and by more than 0.5 mag with the noise of ROXs~42B~b»: el control de la A_V por compañero
+        r["av_menos_inyectada_max_por"] = {s: max(v["av"] - v["av_iny"] for k, v in cal.items() if k[0] == s)
+                                           for s in SLUGS}
         return r
 
     # ------------------------------------------------------------------ ejes de las rejillas con los que corrieron
@@ -1100,13 +1114,325 @@ def cambio_de_tipo(c):
     return tipo_prosa(tipo(c0, O2, "drift")), tipo_prosa(tipo(c, O2, "drift"))
 
 
+
+# ================================================================== el texto de paper-peso (2026-12-03 y 2026-12-14)
+def _filas_b7(c, s, av):
+    return {(q["rejilla"], q["r"]): q for q in RJ(c)["filas"][f"{s}_{av}"]["filas"]}
+
+
+def cruces_b7(c, s=None):
+    """{(rejilla, r): A_V} a la que Δ de ROXs 12 b (o de `s`) cruza el cero con una recta entre 1.8 y 3.0 mag, con las
+    filas de la Tabla B.7: el texto desde la 3.ª auditoría (2026-12-02), «with a linear interpolation of Δ between 1.8
+    and 3.0 mag». Fuera del tramo es una extrapolación (`extrapolados_b7`). Si Δ no crece con A_V, ValueError."""
+    s = s or O1
+    a, b = _filas_b7(c, s, "1.8"), _filas_b7(c, s, "3")
+    out = {}
+    for k in a:
+        d18, d30 = a[k]["delta"], b[k]["delta"]
+        if d30 <= d18:
+            raise ValueError(f"{s} {k}: Δ no crece entre 1.8 y 3.0 mag: la frase cambia")
+        out[k] = 1.8 + 1.2 * (0.0 - d18) / (d30 - d18)
+    return out
+
+
+def extrapolados_b7(c, s=None):
+    """Los nombres de las rejillas de la Tabla B.7 cuyo cruce cae fuera de 1.8–3.0 mag (una extrapolación)."""
+    s = s or O1
+    a, b = _filas_b7(c, s, "1.8"), _filas_b7(c, s, "3")
+    return [tb.REJILLAS_TABLA[k[0]] for k in a if not (a[k]["delta"] <= 0 <= b[k]["delta"])]
+
+
+def cruce_bd(c):
+    """El cruce de BT-Settl y DRIFT-PHOENIX a R = 500 (las filas de la Tabla B.7 que son las de la Tabla B.6)."""
+    x = cruces_b7(c)
+    return x[("btsettl", 500)], x[("drift", 500)]
+
+
+def cruce_bd_rango(c):
+    r"""«\(2.5\)» o «\(1.9\)--\(2.4\)»: el cruce de las dos rejillas."""
+    return rango(*sorted(cruce_bd(c)), d1)
+
+
+def cruce_seis(c):
+    r"""«\(2.2\)--\(3.1\)»: el cruce con todas las rejillas de la Tabla B.7."""
+    v = list(cruces_b7(c).values())
+    return rango(min(v), max(v), d1)
+
+
+def cruce_aprox(c):
+    """«about 2.5 mag»: el cruce de las dos rejillas, si dan lo mismo a 0.1 mag."""
+    a, b = (d1(x) for x in cruce_bd(c))
+    if a != b:
+        raise ValueError(f"el cruce de BT-Settl ({a}) y DRIFT-PHOENIX ({b}) no es uno: la frase cambia")
+    return a
+
+
+def cruce_bd_frase(c, con_av=True):
+    r"""«\(A_V = 2.5\)~mag with both grids», o «\(A_V = 2.4\)~mag with BT-Settl and \(2.5\)~mag with DRIFT-PHOENIX»;
+    sin «A_V =» si `con_av` es falso."""
+    a, b = (d1(x) for x in cruce_bd(c))
+    pre = r"A_V = " if con_av else ""
+    if a == b:
+        return rf"\({pre}{a}\)~mag with both grids"
+    return rf"\({pre}{a}\)~mag with BT-Settl and \({b}\)~mag with DRIFT-PHOENIX"
+
+
+def extrapolados_frase(c):
+    x = extrapolados_b7(c)
+    if not x:
+        raise ValueError("ningún cruce es una extrapolación: la frase cambia")
+    return " and ".join(x)
+
+
+def negativos_30(c, s=None):
+    """[(rejilla, Δ)] de las filas de la Tabla B.7 con Δ < 0 a A_V = 3.0 mag (ROXs 12 b)."""
+    s = s or O1
+    return [(tb.REJILLAS_TABLA[k[0]] + ("" if k[1] == 500 else rf" at \(R = {k[1]}\)"), q["delta"])
+            for k, q in _filas_b7(c, s, "3").items() if q["delta"] < 0]
+
+
+def uno_negativo_30(c):
+    n = negativos_30(c)
+    if len(n) != 1:
+        raise ValueError(f"Δ de ROXs 12 b negativo a 3.0 mag con {[x[0] for x in n]}: la frase cambia")
+    return n[0]
+
+
+def rejillas_positivas_30(c):
+    """«five»: las rejillas de ROXs 12 b con Δ > 0 a 3.0 mag en todas sus filas."""
+    neg = {k[0] for k, q in _filas_b7(c, O1, "3").items() if q["delta"] < 0}
+    todas = {k[0].split("1600_")[0] for k in _filas_b7(c, O1, "3")}
+    return PALABRAS[len(todas - neg)]
+
+
+def nlive_texto(n1, n2):
+    r"""«\(2000\) live points» si son los mismos; si no, «\(5000\) live points with BT-Settl and \(A_V\) fixed, and
+    \(2000\) in the other cases»."""
+    if n1 == n2:
+        return rf"\({n1}\) live points"
+    return rf"\({n1}\) live points with BT-Settl and \(A_V\) fixed, and \({n2}\) in the other cases"
+
+
+def tipos_base(c, s):
+    """«M9--L0 with both grids» o «A with BT-Settl and B with DRIFT-PHOENIX»."""
+    a, b = (tipo_prosa(tipo(c, s, g)) for g in GRID)
+    return f"{a} with both grids" if a == b else f"{a} with BT-Settl and {b} with DRIFT-PHOENIX"
+
+
+def tipos_texto(c, s):
+    """`tipos_base` y, entre paréntesis, el tipo de cada rejilla en la que cambia sin el peso: «M9--L0 with both
+    grids (M9--L1 with BT-Settl without the weight)»."""
+    c0 = sin_peso(c)
+    t0 = {g: tipo_prosa(tipo(c0, s, g)) for g in GRID}
+    cambian = [g for g in GRID if t0[g] != tipo_prosa(tipo(c, s, g))]
+    if not cambian:
+        return tipos_base(c, s)
+    if len(cambian) == 2 and t0["btsettl"] == t0["drift"]:
+        extra = f"{t0['btsettl']} with both grids"
+    else:
+        extra = " and ".join(f"{t0[g]} with {GRID[g]}" for g in cambian)
+    return f"{tipos_base(c, s)} ({extra} without the weight)"
+
+
+def joven42_texto(c):
+    r"""«a temperature \(13\)~K (BT-Settl) and \(52\)~K (DRIFT-PHOENIX) below that of the companion» si las dos
+    rejillas quedan del mismo lado; si no, la forma de `joven42`."""
+    j = joven(c)
+    lados = {x["dif_impresas"] > 0 for x in j}
+    if len(lados) != 1:
+        return joven42(c)
+    lado = "above" if lados.pop() else "below"
+    return (rf"a temperature \({abs(j[0]['dif_impresas'])}\)~K (BT-Settl) and \({abs(j[1]['dif_impresas'])}\)~K "
+            rf"(DRIFT-PHOENIX) {lado} that of the companion")
+
+
+def _pares_txt(pares, y_final=False):
+    trozos = [f"{a} and {b}" for a, b in pares]
+    if y_final and len(trozos) > 2:
+        return ", ".join(trozos[:-1]) + ", and " + trozos[-1]
+    return ", ".join(trozos)
+
+
+def pares42(c):
+    """Los pares de plantillas consecutivas que encierran a ROXs 42B b, si su tipo es ambiguo con las dos rejillas y
+    con los mismos pares; ValueError si no."""
+    t = {g: tipo(c, O2, g) for g in GRID}
+    if any(v["clase"] != "ambiguo" for v in t.values()) or t["btsettl"]["pares"] != t["drift"]["pares"]:
+        raise ValueError("el tipo de ROXs 42B b no es ambiguo con las dos rejillas y los mismos pares: la frase cambia")
+    return [tuple(p) for p in t["btsettl"]["pares"]]
+
+
+def pares42_sin_peso(c):
+    """«; L0 and L1 instead of M9.5 and L0 with BT-Settl without the weight» (o nada si no cambian): un par cambiado
+    por rejilla."""
+    base, c0 = pares42(c), sin_peso(c)
+    partes = []
+    for g in GRID:
+        p0 = [tuple(p) for p in tipo(c0, O2, g)["pares"]]
+        nuevos, viejos = [p for p in p0 if p not in base], [p for p in base if p not in p0]
+        if not nuevos and not viejos:
+            continue
+        if len(nuevos) != 1 or len(viejos) != 1:
+            raise ValueError(f"sin el peso, los pares de ROXs 42B b con {g} cambian en más de uno: la frase cambia")
+        partes.append(f"{_pares_txt(nuevos)} instead of {_pares_txt(viejos)} with {GRID[g]}")
+    return ("; " + " and ".join(partes) + " without the weight") if partes else ""
+
+
+def ambiguo42_texto(c):
+    """(«both grids», «three», «M9 and M9, M9 and M9.5, and M9.5 and L0») si es ambiguo con las dos rejillas; si
+    lo es con una sola, lo de `ambiguo42`."""
+    try:
+        p = pares42(c)
+    except ValueError:
+        g, n, pares, _ = ambiguo42(c)
+        return g, n, pares
+    return "both grids", PALABRAS[len(p)], _pares_txt(p, y_final=True)
+
+
+def cambios_de_tipo_texto(c):
+    """«the equivalent type of ROXs~42B~b with BT-Settl becomes M9--L1, and that of ROXs~12~b with DRIFT-PHOENIX
+    M7.5»: los tipos que cambian sin el peso (ROXs 42B b primero)."""
+    c0 = sin_peso(c)
+    cambian = [(s, g) for s in (O2, O1) for g in GRID if tipo_tabla(tipo(c, s, g)) != tipo_tabla(tipo(c0, s, g))]
+    if not cambian:
+        raise ValueError("sin el peso no cambia ningún tipo: la frase cambia")
+    partes = [f"the equivalent type of {NOMBRES[s]} with {GRID[g]} becomes {tipo_prosa(tipo(c0, s, g))}" if i == 0
+              else f"that of {NOMBRES[s]} with {GRID[g]} {tipo_prosa(tipo(c0, s, g))}" for i, (s, g) in enumerate(cambian)]
+    return partes[0] if len(partes) == 1 else ", ".join(partes[:-1]) + ", and " + partes[-1]
+
+
+def otras42_texto(c):
+    r"""Δ de ROXs 42B b con las otras rejillas de la Tabla B.7: «\(0.05\)--\(0.37\)~dex above it» si todas quedan por
+    encima; si no, «between \(0.05\)~dex below (AMES-Cond at …) and \(0.37\)~dex above it»."""
+    lo, hi = RJ(c)["delta_42b_sin_bt_drift"]
+    if lo >= 0:
+        return rf"{rango(lo, hi, d2)}~dex above it"
+    return rf"between \({d2(-lo)}\)~dex below ({otras_min_donde(c)}) and \({d2(hi)}\)~dex above it"
+
+
+def bt_mejor_42b_tres_av(c):
+    """¿BT-Settl tiene la evidencia más alta de ROXs 42B b en la Tabla B.7 con las tres A_V?"""
+    return all(max(_filas_b7(c, O2, a).values(), key=lambda q: q["logz"])["rejilla"] == "btsettl" for a in AVS)
+
+
+def dlnz_texto(c):
+    r"""«higher at \(A_V = 3.0\) than at \(1.8\)~mag for both companions», o por compañero si difieren."""
+    m = B6(c)["dlnz_30_mayor_que_18"]
+    pal = {}
+    for s in SLUGS:
+        v = {m[f"{s}_{g}"] for g in ("btsettl", "drift")}
+        if len(v) != 1:
+            raise ValueError(f"{s}: las dos rejillas no coinciden: la frase cambia")
+        pal[s] = "higher" if v.pop() else "lower"
+    if pal[O1] == pal[O2]:
+        return rf"{pal[O1]} at \(A_V = 3.0\) than at \(1.8\)~mag for both companions"
+    return rf"{pal[O1]} at \(A_V = 3.0\) than at \(1.8\)~mag for {NOMBRES[O1]} and {pal[O2]} for {NOMBRES[O2]}"
+
+
+def avlibre_texto(c):
+    """«With BT-Settl, the evidence is higher than in all the fits of this table for both companions; without the
+    weight, it is also higher with DRIFT-PHOENIX for ROXs~12~b.»"""
+    def sube(x):
+        return {k for k, v in CR(x)["avlibre"].items() if v["dlnz_vs_mejor_B6"] > 0}
+    s1, s0 = sube(c), sube(sin_peso(c))
+    if s1 != {f"{O1}_btsettl", f"{O2}_btsettl"} or not s1 <= s0:
+        raise ValueError(f"con A_V libre superan a la tabla: {sorted(s1)} / sin el peso {sorted(s0)}: la frase cambia")
+    frase = "With BT-Settl, the evidence is higher than in all the fits of this table for both companions"
+    extra = sorted(s0 - s1)
+    if not extra:
+        return frase + "."
+    partes = [f"with {GRID[k.split('_', 1)[1]]} for {NOMBRES[k.split('_', 1)[0]]}" for k in extra]
+    return frase + "; without the weight, it is also higher " + " and ".join(partes) + "."
+
+
+def menos_hasta(vals):
+    r"""«\(85\)--\(115\)» (K menos) o «up to \(40\)» si el extremo bajo se redondea a 0 (a 5 K)."""
+    lo, hi = min(-x for x in vals), max(-x for x in vals)
+    return rf"up to \({k5(hi)}\)" if k5(lo) == "0" else rango(lo, hi, k5)
+
+
+#: «close to the edge of its grid»: a menos de 100 K del techo de DRIFT-PHOENIX
+CERCA_BORDE_K = 100.0
+
+
+def drift_cerca_del_borde(c):
+    """«three of the four»: las plantillas M6.5–M8 que DRIFT-PHOENIX deja a menos de `CERCA_BORDE_K` del techo."""
+    t0, dt, n = tb.REJILLAS["drift"]["teff"]
+    v = PL(c)["drift_12b_M65_M8"]
+    cerca = sum(t0 + dt * (n - 1) - x < CERCA_BORDE_K for x in v)
+    return "all" if cerca == len(v) else f"{PALABRAS[cerca]} of the {PALABRAS[len(v)]}"
+
+
+def exceso_av(c, s):
+    """A_V con prior menos la de la primaria (`entrada_margen`): las semillas y rejillas de ROXs 12 b, s1 de 42B b."""
+    v = SEM(c)["av_prior_12b_todas"] if s == O1 else B6(c)["42b_av_prior"]
+    av0 = c["entrada_margen"][s]["av0"]
+    return [x - av0 for x in v]
+
+
+def cota01(x):
+    """Hacia arriba a 0.1 mag («by more than 0.5 mag»)."""
+    return d1(math.ceil(x * 10 - 1e-9) / 10)
+
+
+def sobre_control42(c):
+    """Cuánto pasa el exceso de A_V de ROXs 42B b del control de las plantillas con su ruido (a 0.1 mag)."""
+    return max(exceso_av(c, O2)) - math.ceil(PL(c)["av_menos_inyectada_max_por"][O2] * 10 - 1e-9) / 10
+
+
+def rejillas_ambos_r500(c):
+    """Las rejillas de la Tabla B.7, sin BT-Settl ni DRIFT-PHOENIX, ajustadas a los dos compañeros a R = 500 con las
+    tres A_V (AMES-Cond primero)."""
+    por = [{k[0] for a in AVS for k in _filas_b7(c, s, a) if k[1] == 500} for s in SLUGS]
+    g = sorted(set.intersection(*por) - {"btsettl", "drift"})
+    return sorted(g, key=lambda x: x != "ames_cond")
+
+
+def ajustes_con_borde(c, rejilla):
+    """{(slug, A_V): {parámetro: lado}} de los ajustes de `rejilla` a R = 500 que tocan un borde de la rejilla."""
+    return {(s, a): q["bordes_lado"] for s in SLUGS for a in AVS for k, q in _filas_b7(c, s, a).items()
+            if k == (rejilla, 500) and q.get("bordes_lado")}
+
+
+def borde_ames_cond_texto(c):
+    r"""«with the prior on \(A_V\), the posterior of \(\log g\) of ROXs~12~b reaches the upper edge, with and without
+    the weight»: el único ajuste de AMES-Cond a R = 500 que toca un borde, si es el mismo sin el peso."""
+    b, b0 = ajustes_con_borde(c, "ames_cond"), ajustes_con_borde(sin_peso(c), "ames_cond")
+    if len(b) != 1 or len(next(iter(b.values()))) != 1 or b0 != b:
+        raise ValueError(f"bordes de AMES-Cond: {b} / sin el peso {b0}: la frase cambia")
+    (s, a), v = next(iter(b.items()))
+    (p, lado), = v.items()
+    nombre = {"logg": r"\(\log g\)", "teff": r"\(T_{\rm eff}\)"}[p]
+    donde = r"with the prior on \(A_V\)" if a == "prior" else rf"at \(A_V = {float(a):.1f}\)~mag"
+    return rf"{donde}, the posterior of {nombre} of {NOMBRES[s]} reaches the {lado} edge, with and without the weight"
+
+
+def bordes_otra_texto(c, rejilla):
+    """«four of the six fits reach an edge, including the three of ROXs~42B~b»."""
+    b = ajustes_con_borde(c, rejilla)
+    frase = f"{PALABRAS[len(b)]} of the {PALABRAS[len(SLUGS) * len(AVS)]} fits reach an edge"
+    todos = [s for s in SLUGS if all((s, a) in b for a in AVS)]
+    if len(todos) > 1:
+        raise ValueError(f"{rejilla}: todos los ajustes de los dos compañeros tocan un borde: la frase cambia")
+    return frase + (f", including the {PALABRAS[len(AVS)]} of {NOMBRES[todos[0]]}" if todos else "")
+
+
+def ames_cond_menos_bordes(c):
+    """¿AMES-Cond toca un borde en menos ajustes que cada una de las otras rejillas de `rejillas_ambos_r500`?"""
+    n = {g: len(ajustes_con_borde(c, g)) for g in rejillas_ambos_r500(c)}
+    return all(n["ames_cond"] < v for g, v in n.items() if g != "ames_cond")
+
+
 def conclusiones_iguales(c):
     """Lo que las conclusiones dicen de las cadenas, igual con y sin el peso: Δ de ROXs 12 b bajo el nivel a la A_V
-    adoptada con las dos rejillas de la Tabla B.6 y sobre él a 3.0 mag con todas las de la B.7; el signo cambia entre
-    1.8 y 3.0 mag; con el prior, más de 3 mag; el límite de ROXs 42B b a ambos lados del nivel."""
+    adoptada con las dos rejillas de la Tabla B.6 y con todas las de la B.7, y sobre él a 3.0 mag con todas menos una
+    a lo sumo; el signo cambia entre 1.8 y 3.0 mag; con el prior, más de 3 mag; el límite de ROXs 42B b a ambos lados
+    del nivel."""
     def dice(x):
-        return (all(B6(x)["delta"][f"{O1}_{g}_1.8"] <= 0.0 for g in ("btsettl", "drift")) and RJ(x)["delta_12b_30"][0] > 0
-                and cruce_ok(x) and min(SEM(x)["av_prior_12b_todas"]) > 3.0
+        # desde el texto del 2026-12-03: el cruce con una recta entre 1.8 y 3.0 mag, y a 3.0 mag una rejilla de la
+        # Tabla B.7 puede quedar por debajo (BT-Dusty con el peso: «five of the six grids»)
+        return (all(B6(x)["delta"][f"{O1}_{g}_1.8"] <= 0.0 for g in ("btsettl", "drift")) and RJ(x)["delta_12b_18"][1] < 0
+                and len(negativos_30(x)) <= 1 and bool(cruces_b7(x)) and min(SEM(x)["av_prior_12b_todas"]) > 3.0
                 and B6(x)["42b_delta_todas"][0] < 0 < B6(x)["42b_delta_todas"][1])
     return dice(c) and dice(sin_peso(c))
 
@@ -1147,9 +1473,11 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
 
     # ---------------------------------------------------------------- resumen y Sect. 2
     A("resumen_cruce", "Resumen",
-      r"it would trace accretion if the extinction of the companion exceeds «cruce»~mag, and its accretion rate",
-      dict(cruce=cruce), "A_V a la que Δ de ROXs 12 b cruza el cero: BT-Settl por 1.8/2.5/3.0, DRIFT-PHOENIX por "
-      "1.8/3.0, interpolación lineal (1 decimal)", guarda=cruce_ok)
+      r"noise level of young stars if the extinction of the companion exceeds about \(«ap»\)~mag («seis»~mag with "
+      r"«n» grids of model atmospheres), within the scatter of that level.",
+      dict(ap=cruce_aprox, seis=cruce_seis, n=n_rej),
+      "A_V a la que Δ de ROXs 12 b cruza el cero con una recta entre 1.8 y 3.0 mag (Tabla B.7): BT-Settl y "
+      "DRIFT-PHOENIX («about»), todas las rejillas (1 decimal)")
     A("s2_R", "Sect. 2",
       r"The fits in absolute flux of Appendix~\ref{app:nir} give «R»~\(R_{\mathrm{Jup}}\) for ROXs~12~b, depending "
       r"on the extinction and the grid.",
@@ -1195,14 +1523,19 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
                         and min(B6(c)["12b_delta_30_prior"]) > 0))
     A("s41_dif", "Sect. 4.1",
       r"At fixed \(A_V\), the two grids of model atmospheres give the same difference within \(«x»\)~dex.",
-      dict(x=lambda c: d1(max(B6(c)["12b_dif_rejillas_av_fija"]))), "máx. |Δ_BT − Δ_DRIFT| de 12 b con A_V fija")
+      dict(x=lambda c: d2(max(B6(c)["12b_dif_rejillas_av_fija"]))), "máx. |Δ_BT − Δ_DRIFT| de 12 b con A_V fija")
     A("s41_rej", "Sect. 4.1",
       r"With the «n» grids that we fit to this companion, the difference is «d18»~dex at \(A_V = 1.8\)~mag and "
       r"«d30»~dex at \(3.0\)~mag (Table~\ref{tab:teff_grids}; «sd18» and «sd30»~dex without the weight).",
       dict(n=n_rej, d18=lambda c: hasta(*RJ(c)["delta_12b_18"], s2), d30=lambda c: hasta(*RJ(c)["delta_12b_30"], s2),
            sd18=SP(lambda c: hasta(*RJ(c)["delta_12b_18"], s2)), sd30=SP(lambda c: hasta(*RJ(c)["delta_12b_30"], s2))),
       "Δ de 12 b en la Tabla B.7 (todas las rejillas y resoluciones), con y sin el peso",
-      guarda=lambda c: RJ(c)["delta_12b_30"][0] > 0 and RJ(sin_peso(c))["delta_12b_30"][0] > 0)
+      guarda=lambda c: RJ(c)["delta_12b_18"][1] < 0 and RJ(sin_peso(c))["delta_12b_18"][1] < 0)
+    A("s41_signo", "Sect. 4.1",
+      r"does not change its sign at a given extinction, except at \(A_V = 3.0\)~mag, where «neg» gives \(«d»\)~dex",
+      dict(neg=lambda c: uno_negativo_30(c)[0], d=lambda c: s2(uno_negativo_30(c)[1])),
+      "la única fila de la Tabla B.7 de 12 b con Δ < 0 a 3.0 mag (a 1.8 mag, todas por debajo)",
+      guarda=lambda c: RJ(c)["delta_12b_18"][1] < 0)
     A("s41_solos", "Sect. 4.1",
       r"spectra alone, the difference is «d18»~dex at \(A_V = 1.8\)~mag and «d30»~dex at \(3.0\)~mag "
       r"(Appendix~\ref{app:nir}).",
@@ -1221,19 +1554,29 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
                         and "teff" not in CR(c)["avlibre"][f"{O1}_btsettl"]["borde"]))
     # 2026-11-04: dos frases. Desde el D.12 (paper PR #47) va otra entre ellas («With the other grids of Table B.7 …»)
     A("s41_cruce", "Sect. 4.1",
-      r"the companion is above it if its extinction exceeds «cruce»~mag («scruce»~mag without the weight).",
-      dict(cruce=cruce, scruce=SP(cruce)), "cruce de signo (tres semillas y dos rejillas), con y sin el peso",
-      guarda=lambda c: cruce_ok(c) and cruce_ok(sin_peso(c)))
+      r"the companion is above its mean if its extinction exceeds about \(«ap»\)~mag: «bd»~mag with BT-Settl and "
+      r"DRIFT-PHOENIX, and «seis»~mag with the «n» grids of Table~\ref{tab:teff_grids} («sseis»~mag without the "
+      r"weight), with a linear interpolation of \(\Delta\) between \(1.8\) and \(3.0\)~mag (an extrapolation for "
+      r"«extra»).",
+      dict(ap=cruce_aprox, bd=cruce_bd_rango, seis=cruce_seis, n=n_rej, sseis=SP(cruce_seis), extra=extrapolados_frase),
+      "cruce de signo con una recta entre 1.8 y 3.0 mag (Tabla B.7): BT-Settl y DRIFT-PHOENIX, todas las rejillas, "
+      "sin el peso; las rejillas en las que es una extrapolación")
     A("s41_avs", "Sect. 4.1",
-      r"With the prior on \(A_V\), the fits of its "
-      r"spectra give «avs»~mag («savs»~mag without the weight; Appendix~\ref{app:nir}). At \(A_V = 3.0\)~mag, the companion is «d30»~dex above the "
-      r"noise level with the «n» grids. At \(A_V = 3.0\)--\(«av»\)~mag, \(\log(\lha/L_{\mathrm{bol}})\) is \(«l30»\) "
-      r"to \(«lav»\), at the upper end",
-      dict(n=n_rej, avs=av12, savs=SP(av12), d30=lambda c: rango(*RJ(c)["delta_12b_30"], d2), av=av_alto,
+      r"With the prior on \(A_V\), the fits of its spectra give «avs»~mag («savs»~mag without the weight; "
+      r"Appendix~\ref{app:nir}), but the fits do not decide whether the extinction is above the crossing: without the "
+      r"prior, the fits of model atmospheres give \(«libre»\)~mag, an extinction that they also return for young "
+      r"templates of types M9--L0 reddened by \(2\)~mag, and the joint fit with templates gives \(2.2\pm0.9\)~mag "
+      r"(Sect.~\ref{sec:discussion:systematics}). At \(A_V = 3.0\)~mag, the companion is between \(«dlo»\)~dex below "
+      r"and \(«dhi»\)~dex above the noise level with the «n» grids; it is below only with «neg». At \(A_V = "
+      r"3.0\)--\(«av»\)~mag, \(\log(\lha/L_{\mathrm{bol}})\) is \(«l30»\) to \(«lav»\), at the upper end",
+      dict(n=n_rej, avs=av12, savs=SP(av12), libre=lambda c: d1(CR(c)["avlibre"][f"{O1}_btsettl"]["av"]),
+           dlo=lambda c: d2(-RJ(c)["delta_12b_30"][0]), dhi=lambda c: d2(RJ(c)["delta_12b_30"][1]),
+           neg=lambda c: " and ".join(x[0] for x in negativos_30(c)), av=av_alto,
            l30=lambda c: d1(lha_lbol(c, 3.0)), lav=lambda c: d1(lha_lbol(c, round(max(B6(c)["12b_av_prior"]), 1)))),
-      "A_V con prior de 12 b, tres semillas y dos rejillas; Δ a 3.0 en la Tabla B.7; "
-      "log(L_Hα/L_bol): la L_Hα que da la L_acc de G3 con la relación de la config, reescalada a la A_V",
-      guarda=lambda c: RJ(c)["delta_12b_30"][0] > 0)
+      "A_V con prior de 12 b, tres semillas y dos rejillas; A_V libre de BT-Settl; Δ a 3.0 en la Tabla B.7 y las que "
+      "quedan por debajo; log(L_Hα/L_bol): la L_Hα que da la L_acc de G3 con la relación de la config, reescalada a la "
+      "A_V. Sin las cadenas: el tipo y el enrojecimiento de las plantillas y el ajuste conjunto (2.2 ± 0.9 mag)",
+      guarda=lambda c: RJ(c)["delta_12b_30"][0] < 0 < RJ(c)["delta_12b_30"][1])
     A("s41_macc", "Sect. 4.1",
       r"At \(A_V = 3.0\)--\(«av»\)~mag, both rates are «dm»~dex higher (Eq.~\ref{eq:av_sensitivity}).",
       dict(av=av_alto, dm=lambda c: rango(dmacc(c, 3.0), dmacc(c, round(max(B6(c)["12b_av_prior"]), 1)), d2)),
@@ -1244,51 +1587,58 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       r"At the temperature of the companion, «T»~K (see below), this limit is «pub»~dex below the chromospheric "
       r"noise level. When the temperature, the radius and the extinction come from the same fit, as for ROXs~12~b, "
       r"the limit is between \(«dmin»\)~dex below and \(«dmax»\)~dex above the noise level for \(A_V \le 3\)~mag "
-      r"with both grids of model atmospheres (Table~\ref{tab:teff}). With the other grids, it is between "
-      r"\(«omin»\)~dex below («odonde») and \(«omax»\)~dex above it (Table~\ref{tab:teff_grids}). With the MUSE "
+      r"with both grids of model atmospheres (Table~\ref{tab:teff}). With the other grids, it is "
+      r"«otras» (Table~\ref{tab:teff_grids}). With the MUSE "
       r"spectrum or the near-infrared spectra alone, it is «solos»~dex from the noise level (Appendix~\ref{app:nir}).",
       dict(T=T42, pub=lim_pub, dmin=lambda c: d2(-B6(c)["42b_delta_todas"][0]), dmax=lambda c: d2(B6(c)["42b_delta_todas"][1]),
-           omin=lambda c: d2(-RJ(c)["delta_42b_sin_bt_drift"][0]), odonde=otras_min_donde,
-           omax=lambda c: d2(RJ(c)["delta_42b_sin_bt_drift"][1]),
+           otras=otras42_texto,
            solos=lambda c: hasta(*DT(c)["delta_42b_todo_conjunto"], s2)),
       "T_eff con A_V fija de las dos rejillas (10 K); límite con la L_bol publicada en sus extremos; Δ de las seis "
       "cadenas de la Tabla B.6; Δ de las otras rejillas de la Tabla B.7 y dónde está su mínimo; solo MUSE / solo IR",
       guarda=lambda c: (max(B6(c)["42b_limite_Lbol_publicada"]) < 0 and B6(c)["42b_delta_todas"][0] < 0 < B6(c)["42b_delta_todas"][1]
-                        and max(B6(c)["42b_av_prior"]) <= 3.0 and RJ(c)["delta_42b_sin_bt_drift"][0] < 0 < RJ(c)["delta_42b_sin_bt_drift"][1]))
+                        and max(B6(c)["42b_av_prior"]) <= 3.0))
     A("s42_T", "Sect. 4.2",
       r"gives \(T_{\rm eff} = «T»~K for \(A_V = 1.8\)--\(3.0\)~mag, with both grids of models",
       dict(T=lambda c: T42(c)[2:]), "T_eff (p50) de las cuatro cadenas con A_V fija de la Tabla B.6, a 10 K")
     A("s42_tipo", "Sect. 4.2",
       r"the companion corresponds to «tipo», consistent with the types above. The L templates are older "
-      r"(\(10\)--\(200\)~Myr) than the companion, and one young «spt» template gives «joven», so the type of the "
-      r"companion can be earlier than L1.",
-      dict(tipo=tipos42_y_sin_peso, spt=lambda c: joven(c)[0]["spt"], joven=joven42),
+      r"(\(10\)--\(200\)~Myr) than the companion, and one young «spt» template gives «joven».",
+      dict(tipo=lambda c: tipos_texto(c, O2), spt=lambda c: joven(c)[0]["spt"], joven=joven42_texto),
       "tipo equivalente con las dos rejillas (y sin el peso, si cambia); la plantilla de tipo anterior más cercana en "
       "T_eff (las edades de las plantillas L no son de las cadenas)",
       guarda=lambda c: all(abs(j["teff"] - j["teff_companero"]) <= SISTEMATICO_K for j in joven(c)))
     A("s42_db", "Sect. 4.2",
-      r"Sonora Diamondback, which has the highest evidence for this companion among the grids of "
-      r"Table~\ref{tab:teff_grids}, gives «db»~K with the prior on \(A_V\). The temperature of BT-Settl and DRIFT-PHOENIX agrees with \(«T»\pm«e»\)~K from "
-      r"evolutionary models at the published luminosity and age, and with the \(2270^{+170}_{-140}\)~K of the "
-      r"\(K\)-band retrieval of \citet{ref:xuan2024}. That of Sonora Diamondback is «menos»~K lower.",
-      dict(db=DB, T=lambda c: k10(evo(c, O2)["teff_p50"]), e=lambda c: k10(evo(c, O2)["teff_semiancho"]),
+      r"«mejor» has the highest evidence for this companion among the grids of Table~\ref{tab:teff_grids}. Its "
+      r"temperature and that of DRIFT-PHOENIX agree with \(«T»\pm«e»\)~K from evolutionary models at the published "
+      r"luminosity and age, and with the \(2270^{+170}_{-140}\)~K of the \(K\)-band retrieval of \citet{ref:xuan2024}. "
+      r"Sonora Diamondback gives «db»~K with the prior on \(A_V\), «menos»~K lower.",
+      dict(mejor=lambda c: tb.REJILLAS_TABLA[RJ(c)["db_mayor_evidencia_42b_prior_r500"]],
+           db=DB, T=lambda c: k10(evo(c, O2)["teff_p50"]), e=lambda c: k10(evo(c, O2)["teff_semiancho"]),
            menos=lambda c: rango(evo(c, O2)["teff_p50"] - RJ(c)["diamondback_teff_prior"][1],
                                  evo(c, O2)["teff_p50"] - RJ(c)["diamondback_teff_prior"][0], k10)),
-      "Diamondback (6 f_sed) con prior, a 10 K; `evo_solo` ATMO2020 de 42B b; la diferencia evo − Diamondback a 10 K",
-      guarda=lambda c: (RJ(c)["db_mayor_evidencia_42b_prior_r500"].startswith("diamondback")
+      "la rejilla de más evidencia de 42B b con prior a R = 500; Diamondback (6 f_sed) con prior, a 10 K; `evo_solo` "
+      "ATMO2020 de 42B b; la diferencia evo − Diamondback a 10 K",
+      guarda=lambda c: (RJ(c)["db_mayor_evidencia_42b_prior_r500"] == "btsettl"
                         and all(abs(T - evo(c, O2)["teff_p50"]) <= math.hypot(SISTEMATICO_K, evo(c, O2)["teff_semiancho"])
                                 for T in B6(c)["42b_T_todas"])))
-
     # ---------------------------------------------------------------- Sect. 5.3
     A("s53_av", "Sect. 5.3",
-      r"it moves to \(A_V = «av12»~mag for ROXs~12~b («sav12»~mag without the weight), while for templates of known "
-      r"type, fitted in the same way, it does not exceed the injected value by more than \(«pl»\)~mag. For "
-      r"ROXs~42B~b, it gives «av42»~mag, «dentro».",
-      dict(av12=lambda c: av12(c)[2:], sav12=SP(av12), pl=lambda c: cota_mag(PL(c)["av_menos_inyectada_max"]),
-           av42=av42, dentro=av42_frente_plantillas),
-      "A_V con prior de 12 b (tres semillas, dos rejillas; con y sin el peso) y de 42B b (s1), frente al rango de las "
-      "plantillas; máx. A_V − A_V inyectada de las plantillas")
-
+      r"it moves to \(A_V = «av12»~mag for ROXs~12~b («sav12»~mag without the weight) and to «av42»~mag for "
+      r"ROXs~42B~b («sav42»~mag without the weight): both companions come out above the extinction of their primary. "
+      r"For templates of known type, fitted in the same way, it does not exceed the injected value by more than "
+      r"\(«pl»\)~mag, and by more than \(«pl42»\)~mag with the noise of ROXs~42B~b. The excess of ROXs~12~b, "
+      r"«ex12»~mag, is beyond this control; that of ROXs~42B~b, «ex42»~mag, is \(«sobre»\)~mag above it "
+      r"(\(«ssobre»\)~mag without the weight), so it is also beyond this control, by less than that of ROXs~12~b",
+      dict(av12=lambda c: av12(c)[2:], sav12=SP(av12), av42=av42, sav42=SP(av42),
+           pl=lambda c: cota_mag(PL(c)["av_menos_inyectada_max"]),
+           pl42=lambda c: cota01(PL(c)["av_menos_inyectada_max_por"][O2]),
+           ex12=lambda c: rango(min(exceso_av(c, O1)), max(exceso_av(c, O1)), d1),
+           ex42=lambda c: rango(min(exceso_av(c, O2)), max(exceso_av(c, O2)), d1),
+           sobre=lambda c: d1(sobre_control42(c)), ssobre=SP(lambda c: d1(sobre_control42(c)))),
+      "A_V con prior de 12 b (tres semillas, dos rejillas) y de 42B b (s1), con y sin el peso; su exceso sobre la A_V "
+      "de la primaria; el control de las plantillas (máx. A_V − A_V inyectada, de todas y con el ruido de 42B b)",
+      guarda=lambda c: (min(exceso_av(c, O1)) > PL(c)["av_menos_inyectada_max"] and sobre_control42(c) > 0
+                        and min(exceso_av(c, O2)) > 0 and sobre_control42(c) < min(exceso_av(c, O1)) - PL(c)["av_menos_inyectada_max"]))
     # ---------------------------------------------------------------- conclusiones
     A("con_3", "Conclusiones 3",
       r"At the adopted extinction, it is within \(«x»\)~dex of the chromospheric noise level of young stars "
@@ -1297,18 +1647,26 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       dict(n=n_rej, x=lambda c: d1(RJ(c)["delta_12b_18_absmax"]), y=lambda c: d1(max(abs(v) for v in DT(c)["delta_12b_solos_18"]))),
       "máx. |Δ| de 12 b a 1.8 en la Tabla B.7 y con solo MUSE o solo IR")
     A("con_4", "Conclusiones 4",
-      r"the noise level of young stars if its extinction exceeds «cruce»~mag (BT-Settl and DRIFT-PHOENIX; «scruce»~mag "
-      r"without the weight of Appendix~\ref{app:nir}), by «d30»~dex at \(A_V = 3.0\)~mag with the «n» grids, and the "
-      r"fits of its spectra prefer such an extinction.",
-      dict(n=n_rej, cruce=cruce, scruce=SP(cruce), d30=lambda c: rango(*RJ(c)["delta_12b_30"], d2)),
-      "cruce de signo; Δ de 12 b a 3.0 en la Tabla B.7",
-      guarda=lambda c: cruce_ok(c) and min(SEM(c)["av_prior_12b_todas"]) > 3.0)
+      r"the mean noise level of young stars if its extinction exceeds about \(«ap»\)~mag («seis»~mag with the «n» grids "
+      r"of model atmospheres), by up to \(«dmax»\)~dex at \(A_V = 3.0\)~mag with «npos» of the «n» grids («neg» gives "
+      r"\(«dneg»\)~dex), within the scatter of \(0.25\)~dex of that level. The fits do not decide whether the "
+      r"extinction of the companion is above this value: the joint fit with templates gives \(A_V = 2.2\pm0.9\)~mag, "
+      r"and the fits of model atmospheres give «avs»~mag with the extinction of the primary as a prior, but "
+      r"\(«libre»\)~mag without it, an extinction that they also return for young templates of types M9--L0 reddened "
+      r"by \(2\)~mag.",
+      dict(ap=cruce_aprox, seis=cruce_seis, n=n_rej, dmax=lambda c: d2(RJ(c)["delta_12b_30"][1]), npos=rejillas_positivas_30,
+           neg=lambda c: uno_negativo_30(c)[0], dneg=lambda c: s2(uno_negativo_30(c)[1]), avs=av12,
+           libre=lambda c: d1(CR(c)["avlibre"][f"{O1}_btsettl"]["av"])),
+      "cruce de signo (recta entre 1.8 y 3.0 mag, Tabla B.7); Δ de 12 b a 3.0 y la rejilla por debajo; A_V con prior y "
+      "libre. Sin las cadenas: la dispersión del nivel (0.25 dex), el ajuste conjunto (2.2 ± 0.9) y las plantillas",
+      guarda=lambda c: min(SEM(c)["av_prior_12b_todas"]) > float(cruce_aprox(c)))
     A("con_5", "Conclusiones 5",
-      r"the companion has \(T_{\rm eff} = «T»~K with BT-Settl and DRIFT-PHOENIX («tipo»), and «db»~K with Sonora "
+      r"the companion has \(T_{\rm eff} = «T»~K (\(\pm«sis»\)~K systematic) with BT-Settl and DRIFT-PHOENIX («tipo»), "
+      r"and «db»~K with Sonora "
       r"Diamondback. At this temperature the limit is close to the chromospheric level of young stars: «pub»~dex "
       r"below it with the published luminosity, and up to \(«arriba»\)~dex above it with the luminosities of the fits "
       r"to the spectra.",
-      dict(T=lambda c: T42(c)[2:], tipo=tipos42_corto, db=DB, pub=lim_pub,
+      dict(T=lambda c: T42(c)[2:], sis=lambda c: i0(SISTEMATICO_K), tipo=tipos42_corto, db=DB, pub=lim_pub,
            arriba=lambda c: d1(max(RJ(c)["delta_42b_todas"][1], B6(c)["42b_delta_todas"][1], DT(c)["delta_42b_todo_conjunto"][1]))),
       "como la Sect. 4.2; «up to»: máx. Δ de 42B b en las Tablas B.6 y B.7 y con solo MUSE o solo IR",
       guarda=lambda c: max(B6(c)["42b_limite_Lbol_publicada"]) < 0 < RJ(c)["delta_42b_todas"][1])
@@ -1331,9 +1689,8 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
                        ("spg", "sphinx", "logg"))},
       "los `ejes` de las cadenas de la Tabla B.7 (Diamondback: las de 1600 K)")
     A("apB_nlive", "Ap. B",
-      r"For the fits of Table~\ref{tab:teff}, we use \(«n1»\) live points with BT-Settl and \(A_V\) fixed, and "
-      r"\(«n2»\) in the other cases.",
-      dict(n1=lambda c: str(unico(NL(c)["b6_bt_fija"])), n2=lambda c: str(unico(NL(c)["b6_resto"]))),
+      r"For the fits of Table~\ref{tab:teff}, we use «nl».",
+      dict(nl=lambda c: nlive_texto(unico(NL(c)["b6_bt_fija"]), unico(NL(c)["b6_resto"]))),
       "`nlive` de las 12 cadenas de la Tabla B.6")
     A("apB_iny", "Ap. B",
       r"a model of the grid, injected with the signal-to-noise ratio of each companion, is recovered within \(«x»\)~K.",
@@ -1343,23 +1700,40 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       dict(n=lambda c: str(PL(c)["n"]), t0=lambda c: PL(c)["tipos"][0], t1=lambda c: PL(c)["tipos"][1]),
       "las plantillas ajustadas como datos")
     A("apB_sistematico", "Ap. B",
-      r"differ by up to \(«x»\)~K (\(«sx»\)~K without the weight; \(«y»\)~K for one pair of «spt» templates), so we "
-      r"take \(\pm150\)~K as the "
-      r"systematic error of the method. The fitted extinction of the templates does not exceed the injected value by "
-      r"more than \(«av»\)~mag. For the same templates, the temperatures of the two grids differ by «rms»~K (root mean "
-      r"square), and with the noise of ROXs~12~b, DRIFT-PHOENIX gives «dr»~K for all the templates of types M6.5--M8, "
-      r"close to the edge of its grid.",
-      dict(x=lambda c: arriba(10)(PL(c)["dispersion_plantillas"]["max_resto"]),
-           sx=SP(lambda c: arriba(10)(PL(c)["dispersion_plantillas"]["max_resto"])),
+      r"differ by up to \(«casi»\)~K in most cases, and by «xy»~K for templates of types «t1» and «t2», the types of "
+      r"these companions (one «tm» template with «gm», \(«x»\)~K, and one pair of «spt» templates, \(«y»\)~K). We take "
+      r"\(\pm150\)~K as the systematic error of the method; it is a typical error, not an upper bound. Without the "
+      r"weight, the largest differences are «sin»~K. The fitted extinction of the templates does not exceed the "
+      r"injected value by more than \(«av»\)~mag. For the same templates, the temperatures of the two grids differ by "
+      r"«rms»~K (root mean square), and with the noise of ROXs~12~b, DRIFT-PHOENIX gives «dr»~K for the templates of "
+      r"types M6.5--M8, «cerca» close to the edge of its grid.",
+      dict(casi=lambda c: arriba(10)(PL(c)["dispersion_plantillas"]["max_resto_sin_el_mayor"]),
+           x=lambda c: arriba(10)(PL(c)["dispersion_plantillas"]["mayor_resto"]["valor"]),
            y=lambda c: arriba(10)(PL(c)["dispersion_plantillas"]["par_discrepante_dif"][1]),
+           xy=lambda c: rango(PL(c)["dispersion_plantillas"]["mayor_resto"]["valor"],
+                              PL(c)["dispersion_plantillas"]["par_discrepante_dif"][1], arriba(10)),
+           t1=lambda c: min(PL(c)["dispersion_plantillas"]["mayor_resto"]["spt"], PL(c)["dispersion_plantillas"]["spt_par"],
+                            key=spt_code),
+           t2=lambda c: max(PL(c)["dispersion_plantillas"]["mayor_resto"]["spt"], PL(c)["dispersion_plantillas"]["spt_par"],
+                            key=spt_code),
+           tm=lambda c: PL(c)["dispersion_plantillas"]["mayor_resto"]["spt"],
+           gm=lambda c: GRID[PL(c)["dispersion_plantillas"]["mayor_resto"]["rejilla"]],
            spt=lambda c: PL(c)["dispersion_plantillas"]["spt_par"],
+           sin=SP(lambda c: (lambda v: rf"\({v[0]}\)~K, \({v[1]}\)~K and \({v[2]}")(sorted(
+               (int(arriba(10)(x)) for x in (PL(c)["dispersion_plantillas"]["max_resto_sin_el_mayor"],
+                                             PL(c)["dispersion_plantillas"]["mayor_resto"]["valor"],
+                                             PL(c)["dispersion_plantillas"]["par_discrepante_dif"][1])))) + r"\)"),
            av=lambda c: cota_mag(PL(c)["av_menos_inyectada_max"]),
            rms=lambda c: rango(min(PL(c)["drift_menos_bt_rms"].values()), max(PL(c)["drift_menos_bt_rms"].values()), k10),
-           dr=lambda c: rango(min(PL(c)["drift_12b_M65_M8"]), max(PL(c)["drift_12b_M65_M8"]), k10)),
+           dr=lambda c: rango(min(PL(c)["drift_12b_M65_M8"]), max(PL(c)["drift_12b_M65_M8"]), k10),
+           cerca=drift_cerca_del_borde),
       "misma plantilla con el ruido de cada compañero y plantillas del mismo tipo (las dos rejillas), hacia arriba a "
-      "10 K; el par del mismo tipo más discrepante, aparte; DRIFT − BT (rms por compañero); DRIFT de M6.5–M8 con el "
-      "ruido de 12 b",
-      guarda=lambda c: PL(c)["dispersion_plantillas"]["par_discrepante_dif"][0] > PL(c)["dispersion_plantillas"]["max_resto"])
+      "10 K: la mayor sin la mayor de todas («most cases»), la mayor (qué plantilla y rejilla) y el par del mismo tipo "
+      "más discrepante; las tres sin el peso, de menor a mayor; DRIFT − BT (rms por compañero); DRIFT de M6.5–M8 con "
+      "el ruido de 12 b y cuántas quedan a menos de 100 K del techo de su rejilla",
+      guarda=lambda c: (PL(c)["dispersion_plantillas"]["max_resto_sin_el_mayor"] < SISTEMATICO_K
+                        < min(PL(c)["dispersion_plantillas"]["mayor_resto"]["valor"],
+                              PL(c)["dispersion_plantillas"]["par_discrepante_dif"][1])))
     A("apB_corr", "Ap. B",
       r"increase with the extinction for both companions and both grids (correlation coefficients of «r»); for "
       r"ROXs~12~b, the radius also increases and the \(K\)-band excess decreases (\(|r| = «r2»).",
@@ -1384,26 +1758,26 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       guarda=lambda c: not B6(c)["solapes_prior_s1"][f"{O1}_logg"]["solapan95"])
     A("apB_42b", "Ap. B",
       r"For ROXs~42B~b, both grids give \(T_{\rm eff} = «T»~K for \(A_V = 1.8\)--\(3.0\)~mag. The equivalent type is "
-      r"«tipo». With «gamb», «npares» pairs of consecutive templates enclose the temperature of the companion («pares»), "
-      r"so the type is «tamb». The L templates are older (\(10\)--\(200\)~Myr) than the companion, and one young «spt» "
-      r"template gives «joven», so the companion can be of an earlier type than L1. With the prior on \(A_V\), the fit "
-      r"gives «av»~mag («sav»~mag without the weight). The evolutionary models of \citet{ref:phillips2020}, with the "
-      r"published luminosity and age, give \(«eT»\pm«ee»\)~K.",
-      dict(T=lambda c: T42(c)[2:], tipo=tipos42_y_sin_peso, gamb=lambda c: ambiguo42(c)[0],
-           npares=lambda c: ambiguo42(c)[1], pares=lambda c: ambiguo42(c)[2], tamb=lambda c: ambiguo42(c)[3],
-           spt=lambda c: joven(c)[0]["spt"], joven=joven42, av=av42, sav=SP(av42),
+      r"«tipo». With each grid, «npares» pairs of consecutive templates enclose the temperature of the companion "
+      r"(«pares»«spares»), so the type is given as a range. The L templates are older (\(10\)--\(200\)~Myr) than the "
+      r"companion, and one young «spt» template gives «joven». With the prior on \(A_V\), the fit gives «av»~mag "
+      r"(«sav»~mag without the weight). The evolutionary models of \citet{ref:phillips2020}, with the published "
+      r"luminosity and age, give \(«eT»\pm«ee»\)~K.",
+      dict(T=lambda c: T42(c)[2:], tipo=lambda c: tipos_texto(c, O2), npares=lambda c: PALABRAS[len(pares42(c))],
+           pares=lambda c: _pares_txt(pares42(c)), spares=pares42_sin_peso,
+           spt=lambda c: joven(c)[0]["spt"], joven=joven42_texto, av=av42, sav=SP(av42),
            eT=lambda c: k10(evo(c, O2)["teff_p50"]), ee=lambda c: k10(evo(c, O2)["teff_semiancho"])),
-      "como la Sect. 4.2, con el tipo ambiguo explicado; la plantilla joven: su T_eff impresa menos la del compañero "
-      "con cada rejilla; A_V con prior con y sin el peso",
+      "como la Sect. 4.2, con los pares de plantillas que encierran al compañero (y los que cambian sin el peso); la "
+      "plantilla joven: su T_eff impresa menos la del compañero con cada rejilla; A_V con prior con y sin el peso",
       guarda=lambda c: all(abs(j["teff"] - j["teff_companero"]) <= SISTEMATICO_K for j in joven(c)))
     A("apB_12b", "Ap. B",
       r"it is «T18»~K at the adopted \(A_V\), and «T30»~K for \(A_V = 3.0\)--\(«av»\)~mag. With the prior on \(A_V\), "
       r"the fit moves to «avs»~mag with both grids, because the spectrum is redder than that of any template at "
-      r"\(A_V = 1.8\)~mag. The equivalent type is «bt» with BT-Settl and «dr» with DRIFT-PHOENIX. The evolutionary "
+      r"\(A_V = 1.8\)~mag. The equivalent type is «tipos». The evolutionary "
       r"models give \(«eT»\pm«ee»\)~K, \(«sbt»\sigma\) (BT-Settl) and \(«sdr»\sigma\) (DRIFT-PHOENIX) below the value "
       r"at the adopted \(A_V\) when the systematic error of the method is included.",
       dict(T18=T12_18, T30=T12_30, av=av_alto, avs=av12,
-           bt=lambda c: tipo_prosa(tipo(c, O1, "btsettl")), dr=lambda c: tipo_prosa(tipo(c, O1, "drift")),
+           tipos=lambda c: tipos_base(c, O1),
            eT=lambda c: k10(evo(c, O1)["teff_p50"]), ee=lambda c: k10(evo(c, O1)["teff_semiancho"]),
            sbt=lambda c: d1(sigma_evo(c, "btsettl")), sdr=lambda c: d1(sigma_evo(c, "drift"))),
       "como la Sect. 4.1; σ: (T_eff a 1.8 − T_evo) / √(150² + σ_evo² + σ_T²)",
@@ -1437,18 +1811,17 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       r"DRIFT-PHOENIX) and a radius of «R»~\(R_{\rm Jup}\), below the adopted \(2.2\)~\(R_{\rm Jup}\). With the "
       r"published luminosity instead of the luminosity of the fit, the difference at \(«T»\)~K is \(«d»\)~dex. "
       r"DRIFT-PHOENIX gives a higher temperature, which raises the noise level, but also a smaller radius, which "
-      r"lowers \(L_{\rm bol}\). The difference changes sign at \(A_V = «cbt»\)~mag with BT-Settl and \(«cdr»\)~mag "
-      r"with DRIFT-PHOENIX (\(«scbt»\) and \(«scdr»\)~mag without the weight).",
-      dict(dif=lambda c: d1(max(B6(c)["12b_dif_rejillas_av_fija"])),
+      r"lowers \(L_{\rm bol}\). With a linear interpolation between \(1.8\) and \(3.0\)~mag, as in "
+      r"Appendix~\ref{app:checks:bands}, the difference changes sign at «cambia» («scambia» without the weight).",
+      dict(dif=lambda c: d2(max(B6(c)["12b_dif_rejillas_av_fija"])),
            rk=lambda c: rango(min(B6(c)["12b_18_rk"]), max(B6(c)["12b_18_rk"]), d1)[2:],
            R=lambda c: rango(min(B6(c)["12b_18_R"]), max(B6(c)["12b_18_R"]), d1),
            T=lambda c: i0(B6(c)["12b_delta_Lbol_publicada_T18"]["teff"]),
            d=lambda c: d2(B6(c)["12b_delta_Lbol_publicada_T18"]["delta"]),
-           cbt=lambda c: d1(CR(c)[f"{O1}_btsettl"]["cruce"]), cdr=lambda c: d1(CR(c)[f"{O1}_drift"]["cruce"]),
-           scbt=SP(lambda c: d1(CR(c)[f"{O1}_btsettl"]["cruce"])), scdr=SP(lambda c: d1(CR(c)[f"{O1}_drift"]["cruce"]))),
+           cambia=cruce_bd_frase, scambia=SP(lambda c: cruce_bd_frase(c, con_av=False))),
       "r_K y R (p50) a A_V 1.8; Δ con la L_bol publicada a la T_eff de BT-Settl a 1.8; cruce de signo de cada rejilla, "
       "con y sin el peso («close to the edge»: r_K de DRIFT-PHOENIX > 1.4, con el prior hasta 1.5)",
-      guarda=lambda c: (B6(c)["12b_18_rk"][1] > 1.4 and max(B6(c)["12b_18_R"]) < 2.2 and cruce_ok(c)
+      guarda=lambda c: (B6(c)["12b_18_rk"][1] > 1.4 and max(B6(c)["12b_18_R"]) < 2.2 and bool(cruces_b7(c))
                         and B6(c)["12b_T_18"][1] > B6(c)["12b_T_18"][0] and B6(c)["12b_18_R"][1] < B6(c)["12b_18_R"][0]))
 
     # ---------------------------------------------------------------- apéndice B: sin el peso (decisión 5)
@@ -1456,40 +1829,44 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       r"Without the weight, the temperatures of Table~\ref{tab:teff} change by up to \(«dT»\)~K. For ROXs~12~b, "
       r"\(\Delta\) is «dd30»~dex higher at \(A_V = 3.0\)~mag, it changes sign at «scruce»~mag instead of «cruce»~mag, and "
       r"the fit with the prior on \(A_V\) gives «savs»~mag instead of «avs»~mag. For ROXs~42B~b, the fit with the prior "
-      r"gives «sav42»~mag instead of «av42»~mag, and the equivalent type with DRIFT-PHOENIX is «st» instead of «t». "
-      r"These changes do not alter the conclusions of Sect.~\ref{sec:conclusions}.",
-      dict(dT=lambda c: arriba(10)(dT_b6(c)), dd30=dD30_12b, scruce=SP(cruce), cruce=cruce, savs=SP(av12), avs=av12,
-           sav42=SP(av42), av42=av42, st=lambda c: cambio_de_tipo(c)[0], t=lambda c: cambio_de_tipo(c)[1]),
+      r"gives «sav42»~mag instead of «av42»~mag. «Tipos». These changes do not alter the conclusions of "
+      r"Sect.~\ref{sec:conclusions}.",
+      dict(dT=lambda c: arriba(10)(dT_b6(c)), dd30=dD30_12b, scruce=SP(cruce_bd_rango), cruce=cruce_bd_rango,
+           savs=SP(av12), avs=av12, sav42=SP(av42), av42=av42,
+           Tipos=lambda c: (lambda x: x[0].upper() + x[1:])(cambios_de_tipo_texto(c))),
       "decisión 5 (2026-11-05): lo que cambia sin el peso; la guarda comprueba que lo que dicen las conclusiones de las "
       "cadenas vale en las dos formas",
       guarda=conclusiones_iguales)
 
     # ---------------------------------------------------------------- apéndice B: las siete rejillas
     A("apB_rejillas", "Ap. B",
-      r"For ROXs~12~b, BT-Settl has the highest evidence with the three choices of \(A_V\); with the other grids, "
-      r"\(\ln Z\) is lower by «l12». For ROXs~42B~b, Diamondback has a higher evidence than BT-Settl for all values "
-      r"of \(f_{\rm sed}\), by «dbp» with the prior on \(A_V\) and «dbf» with \(A_V\) fixed, but its gravity is at the "
-      r"lower edge of its grid, and its temperature, «db»~K with the prior on \(A_V\), is the lowest of all the grids. "
-      r"At a given extinction, the temperatures of the «n7» fits of a companion span «span», much more than the "
-      r"interval of each fit (\(\pm«semi»~K), and similar to the systematic error of \(\pm150\)~K that we adopt. For "
-      r"ROXs~12~b, \(\Delta\) is between \(«a»\) and \(«b»\)~dex at \(A_V = 1.8\)~mag and between \(«x»\) and "
-      r"\(«y»\)~dex at \(3.0\)~mag with all the grids, so the sign of the difference is still set by the extinction. "
-      r"For ROXs~42B~b, the upper limit is between \(«dmin»\)~dex below and \(«dmax»\)~dex above the noise level with "
-      r"all the grids; it is below it only «neg».",
+      r"For both companions, BT-Settl has the highest evidence with the three choices of \(A_V\). For ROXs~12~b, "
+      r"\(\ln Z\) is lower by «l12» with the other grids. For ROXs~42B~b, it is lower by «dbp» with Diamondback with "
+      r"the prior on \(A_V\) («dbf» with \(A_V\) fixed), for all values of \(f_{\rm sed}\); the gravity of Diamondback "
+      r"is at the lower edge of its grid, and its temperature, «db»~K with the prior on \(A_V\), is the lowest of all "
+      r"the grids. At a given extinction, the temperatures of the «n7» fits of a companion span «span», much more than "
+      r"the interval of each fit (\(\pm«semi»~K), and similar to the systematic error of \(\pm150\)~K that we adopt. "
+      r"For ROXs~12~b, \(\Delta\) is between \(«a»\) and \(«b»\)~dex at \(A_V = 1.8\)~mag and between \(«x»\) and "
+      r"\(«y»\)~dex at \(3.0\)~mag with all the grids. At \(3.0\)~mag it is negative only with «neg30» "
+      r"(\(«dneg»\)~dex); apart from this fit, the sign of the difference is set by the extinction. For ROXs~42B~b, the "
+      r"upper limit is between \(«dmin»\)~dex below and \(«dmax»\)~dex above the noise level with all the grids; it is "
+      r"below it only «neg».",
       dict(n7=lambda c: PALABRAS[RJ(c)["n_rejillas_total"]], l12=lambda c: rango(-RJ(c)["otras_12b_dlnz"][1], -RJ(c)["otras_12b_dlnz"][0], i0),
-           dbp=lambda c: rango(*RJ(c)["diamondback_dlnz_prior"], i0), dbf=lambda c: rango(*RJ(c)["diamondback_dlnz_fija"], i0),
+           dbp=lambda c: rango(-RJ(c)["diamondback_dlnz_prior"][1], -RJ(c)["diamondback_dlnz_prior"][0], i0),
+           dbf=lambda c: rango(-RJ(c)["diamondback_dlnz_fija"][1], -RJ(c)["diamondback_dlnz_fija"][0], i0),
            db=DB, span=dispersion, semi=lambda c: rango(*RJ(c)["semiancho_global"], i0)[2:],
            a=lambda c: s2(RJ(c)["delta_12b_18"][0]), b=lambda c: s2(RJ(c)["delta_12b_18"][1]),
            x=lambda c: s2(RJ(c)["delta_12b_30"][0]), y=lambda c: s2(RJ(c)["delta_12b_30"][1]),
+           neg30=lambda c: uno_negativo_30(c)[0], dneg=lambda c: s2(uno_negativo_30(c)[1]),
            dmin=lambda c: d2(-RJ(c)["delta_42b_todas"][0]), dmax=lambda c: d2(RJ(c)["delta_42b_todas"][1]),
            neg=lambda c: lista_por_debajo([(tb.REJILLAS_TABLA[rj], av) for rj, av in RJ(c)["delta_42b_negativos"]])),
       "Tabla B.7: ΔlnZ contra BT-Settl a la misma resolución (12 b, las tres A_V; Diamondback con prior y con A_V "
       "fija); T_eff de Diamondback con prior (10 K); dispersión entre rejillas por compañero y A_V; semiancho 16–84 % "
       "de T_eff; Δ de cada compañero y las rejillas con Δ < 0",
-      guarda=lambda c: (RJ(c)["bt_mejor_12b_tres_av"] and RJ(c)["otras_12b_dlnz"][1] < 0 and RJ(c)["db_mayor_que_bt_todas"]
+      guarda=lambda c: (RJ(c)["bt_mejor_12b_tres_av"] and bt_mejor_42b_tres_av(c) and RJ(c)["otras_12b_dlnz"][1] < 0
+                        and max(RJ(c)["diamondback_dlnz_prior"] + RJ(c)["diamondback_dlnz_fija"]) < 0
                         and RJ(c)["diamondback_borde_logg_prior"] and RJ(c)["db_teff_mas_baja"]
-                        and RJ(c)["delta_12b_30"][0] > 0 and RJ(c)["delta_42b_todas"][0] < 0 < RJ(c)["delta_42b_todas"][1]))
-
+                        and RJ(c)["delta_12b_18"][1] < 0 and RJ(c)["delta_42b_todas"][0] < 0 < RJ(c)["delta_42b_todas"][1]))
     # ---------------------------------------------------------------- apéndice B: solo MUSE / solo IR (Fig. B.5)
     A("apB_datos", "Ap. B",
       r"With BT-Settl, the temperature of one set of spectra differs from that of all the spectra by up to \(«max»\)~K. "
@@ -1503,7 +1880,7 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
            i12=lambda c: rango(min(DT(c)["bt_12b_ir"]), max(DT(c)["bt_12b_ir"]), k5),
            m12=lambda c: rango(min(-x for x in DT(c)["bt_12b_muse"]), max(-x for x in DT(c)["bt_12b_muse"]), k5),
            i42=lambda c: rango(min(DT(c)["bt_42b_ir"]), max(DT(c)["bt_42b_ir"]), k5),
-           m42=lambda c: rango(min(-x for x in DT(c)["bt_42b_muse"]), max(-x for x in DT(c)["bt_42b_muse"]), k5),
+           m42=lambda c: menos_hasta(DT(c)["bt_42b_muse"]),
            gm=lambda c: rango(*DT(c)["bt_ancho_logg_muse"], d2, d1), gt=lambda c: rango(*DT(c)["bt_ancho_logg_todo"], d2, d1),
            di12=lambda c: arriba(5)(DT(c)["drift_12b_ir_absmax"]), di42=lambda c: arriba(5)(DT(c)["drift_42b_ir_absmax"]),
            dm12=lambda c: rango(min(-x for x in DT(c)["drift_12b_muse"]), max(-x for x in DT(c)["drift_12b_muse"]), k10),
@@ -1512,7 +1889,7 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       "10 K y los rangos a 5 K; anchos 16–84 % de log g (mín. con 2 decimales, máx. con 1); con DRIFT-PHOENIX, máx. "
       "|dif| del IR hacia arriba a 5 K y la de MUSE de 12 b a 10 K; f_b de MUSE de los ajustes solo a MUSE de 12 b",
       guarda=lambda c: (min(DT(c)["bt_12b_ir"]) > 0 and max(DT(c)["bt_12b_muse"]) < 0 and min(DT(c)["bt_42b_ir"]) > 0
-                        and max(DT(c)["bt_42b_muse"]) < 0 and max(DT(c)["drift_12b_muse"]) < 0
+                        and max(DT(c)["bt_42b_muse"]) < 2.5 and max(DT(c)["drift_12b_muse"]) < 0
                         and DT(c)["fb_muse_solo_12b"]["btsettl"][1] < DT(c)["fb_muse_solo_12b"]["drift"][0]))
     A("apB_datos_av", "Ap. B",
       r"the MUSE spectrum alone gives \(A_V = «a»\)~mag (BT-Settl) and \(«b»\)~mag (DRIFT-PHOENIX) for ROXs~12~b, and "
@@ -1538,13 +1915,16 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
 
     # ---------------------------------------------------------------- apéndice B: AMES-Cond (Fig. B.6)
     A("apB_ames_cond_intro", "Ap. B",
-      r"repeats the comparison with AMES-Cond, the only other grid of Table~\ref{tab:teff_grids} that we fit to both "
-      r"companions at \(R = 500\) without reaching an edge of the grid without the weight. With the weight, «borde».",
-      dict(borde=borde_ames_cond),
-      "decisión 5: sin el peso, AMES-Cond es la única otra rejilla de la Tabla B.7 sin bordes a R = 500 con prior en los "
-      "dos compañeros; con el peso, el borde que toca",
-      guarda=lambda c: (RJ(sin_peso(c))["sin_borde_r500_ambos"]["ames_cond"] and not any(
-          v for g, v in RJ(sin_peso(c))["sin_borde_r500_ambos"].items() if g != "ames_cond")))
+      r"repeats the comparison with AMES-Cond. Besides BT-Settl and DRIFT-PHOENIX, «otras» are the grids of "
+      r"Table~\ref{tab:teff_grids} that we fit to both companions at \(R = 500\). With AMES-Cond, only one fit reaches "
+      r"an edge of the grid: «borde». With AMES-Dusty, «dusty».",
+      dict(otras=lambda c: " and ".join(tb.REJILLAS_TABLA[g] for g in rejillas_ambos_r500(c)),
+           borde=borde_ames_cond_texto, dusty=lambda c: bordes_otra_texto(c, "ames_dusty")),
+      "2026-12-14 (autor: «sí, pon la primera versión»): las rejillas, además de BT-Settl y DRIFT-PHOENIX, ajustadas a "
+      "los dos compañeros a R = 500; el único ajuste de AMES-Cond en un borde (el mismo sin el peso) y los de "
+      "AMES-Dusty. La guarda: AMES-Cond toca un borde en menos ajustes que las otras, con y sin el peso",
+      guarda=lambda c: (rejillas_ambos_r500(c) == ["ames_cond", "ames_dusty"] and ames_cond_menos_bordes(c)
+                        and ames_cond_menos_bordes(sin_peso(c))))
     A("apB_ames_cond", "Ap. B",
       r"The near-infrared spectra alone give the temperature of all the spectra within \(«i12»\)~K for ROXs~12~b and "
       r"\(«i42»\)~K for ROXs~42B~b. For ROXs~12~b, the MUSE spectrum alone gives nearly the same temperature (\(«tm»\) "
@@ -1598,23 +1978,21 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       r"error of the method is about \(150\)~K.",
       dict(x=lambda c: arriba(10)(B6(c)["semiancho_teff_max_global"])),
       "mayor semiancho 16–84 % de T_eff de las 12 cadenas, hacia arriba a 10 K")
-    A("B5_nota_tipo", "Tabla B.5 (nota)",
-      r"\(\geq\)«t» means as cool as the coolest «t» template or cooler.",
-      dict(t=lambda c: unico([tipo(c, O2, g)["tipos"][0] for g in ("btsettl", "drift")
-                              if tipo(c, O2, g)["clase"] == "posterior"])),
-      "el tipo más tardío de la calibración, si algún compañero queda por debajo de todas las plantillas")
+    # «\(\geq\)L1 means as cool as the coolest L1 template or cooler»: sin nota desde el texto del 2026-12-03, porque
+    # ningún compañero queda por debajo de todas las plantillas (`tipo_tabla` lo escribiría con «\(\geq\)»)
     A("B5_nota_ambiguo", "Tabla B.5 (nota)",
-      r"With «g», «n» pairs of consecutive templates enclose the temperature of ROXs~42B~b («pares»).",
-      dict(g=lambda c: ambiguo42(c)[0], n=lambda c: ambiguo42(c)[1], pares=lambda c: ambiguo42(c)[2]),
-      "decisión 5: el tipo ambiguo (más de un par de plantillas encierra al compañero)")
+      r"With «g», «n» pairs of consecutive templates enclose the temperature of ROXs~42B~b («pares»), so its type is "
+      r"given as a range.",
+      dict(g=lambda c: ambiguo42_texto(c)[0], n=lambda c: ambiguo42_texto(c)[1], pares=lambda c: ambiguo42_texto(c)[2]),
+      "decisión 5: el tipo ambiguo (más de un par de plantillas encierra al compañero), con las dos rejillas o con una")
     A("B5_nota_peso", "Tabla B.5 (nota)",
       r"The fits give each near-infrared spectrum the weight \(1/N\), where \(N\) is the number of spectra in its band "
       r"(Appendix~\ref{app:nir}). Without the weight, the temperatures change by up to \(«dT»\)~K and \(\Delta\) by up "
-      r"to \(«dD»\)~dex (Table~\ref{tab:bands}), and the equivalent type of ROXs~42B~b with DRIFT-PHOENIX is «st».",
-      dict(dT=lambda c: arriba(10)(dT_b6(c)), dD=lambda c: d2(math.ceil(100 * dD_b6(c) - 1e-9) / 100),
-           st=lambda c: cambio_de_tipo(c)[0]),
+      r"to \(«dD»\)~dex (Table~\ref{tab:bands}); «tipos».",
+      dict(dT=lambda c: arriba(10)(dT_b6(c)), dD=lambda c: d2(math.ceil(dD_b6(c) * 100 - 1e-9) / 100),
+           tipos=cambios_de_tipo_texto),
       "decisión 5: lo más que cambian sin el peso la T_eff (hacia arriba a 10 K) y Δ (hacia arriba a 0.01 dex) de las "
-      "12 cadenas de la Tabla B.6, y el tipo que cambia")
+      "12 cadenas de la Tabla B.6, y los tipos que cambian")
     A("B5_nota_semillas", "Tabla B.5 (nota)",
       r"Two more samplings with other seeds change the medians by up to \(«t»\)~K in \(T_{\rm eff}\), \(«a»\)~mag in "
       r"\(A_V\) and \(«d»\)~dex in \(\Delta\).",
@@ -1635,14 +2013,14 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
 
     # ---------------------------------------------------------------- Tabla B.6 (nota)
     A("B6_nota", "Tabla B.6 (nota)",
-      r"The fits use \(«n1»\) live points with BT-Settl and \(A_V\) fixed, and \(«n2»\) in the other cases. With two "
-      r"more seeds, \(\ln Z\) changes by up to \(«lf»\) with a fixed \(A_V\) and \(«lp»\) with the prior, and the "
-      r"medians change by less than their intervals. \(\Delta\ln Z\) is «x» at \(A_V = 3.0\) than at \(1.8\)~mag for "
-      r"ROXs~12~b and «y» for ROXs~42B~b, with both grids, but it does not measure the extinction.",
-      dict(n1=lambda c: str(unico(NL(c)["b6_bt_fija"])), n2=lambda c: str(unico(NL(c)["b6_resto"])),
-           lf=lambda c: d1(SEM(c)["max_ptp_logz_fija"]), lp=lambda c: d1(SEM(c)["max_ptp_logz_prior"]),
-           x=lambda c: dlnz_frase(c)[0], y=lambda c: dlnz_frase(c)[1]),
-      "`nlive`; máx. diferencia de ln Z entre las semillas 1–3; ¿ln Z a 3.0 mayor que a 1.8?",
+      r"The fits use «nl». With two more seeds, \(\ln Z\) changes by up to \(«lf»\) with a fixed \(A_V\) and \(«lp»\) "
+      r"with the prior (the BT-Settl fit of ROXs~12~b with the prior spans \(6.7\) in eight seeds and \(8.9\) in "
+      r"eleven; Appendix~\ref{app:checks:dust_muse}), and the medians change by less than their intervals. "
+      r"\(\Delta\ln Z\) is «dl», with both grids, but it does not measure the extinction.",
+      dict(nl=lambda c: nlive_texto(unico(NL(c)["b6_bt_fija"]), unico(NL(c)["b6_resto"])),
+           lf=lambda c: d1(SEM(c)["max_ptp_logz_fija"]), lp=lambda c: d1(SEM(c)["max_ptp_logz_prior"]), dl=dlnz_texto),
+      "`nlive`; máx. diferencia de ln Z entre las semillas 1–3; ¿ln Z a 3.0 mayor que a 1.8? Sin estas cadenas: las 8 y "
+      "11 semillas del lote del 30-11 (`~/muse_noche_20261130_btsettl12b_nlive`)",
       guarda=lambda c: SEM(c)["medianas_menores_que_intervalos"])
     A("B6_nota_avlibre", "Tabla B.6 (nota)",
       r"With a free \(A_V\) and \(«n»\) live points, the fits give \(«a»\) (BT-Settl) and \(«b»\)~mag (DRIFT-PHOENIX) "
@@ -1650,7 +2028,7 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       dict(n=lambda c: str(unico(v["nlive"] for v in CR(c)["avlibre"].values())),
            a=lambda c: d1(CR(c)["avlibre"][f"{O1}_btsettl"]["av"]), b=lambda c: d1(CR(c)["avlibre"][f"{O1}_drift"]["av"]),
            c=lambda c: d1(CR(c)["avlibre"][f"{O2}_btsettl"]["av"]), d=lambda c: d1(CR(c)["avlibre"][f"{O2}_drift"]["av"]),
-           ev=avlibre_frase),
+           ev=avlibre_texto),
       "las cuatro cadenas con A_V libre: A_V (p50) y ln Z frente al mejor de la Tabla B.6 del compañero, en la misma "
       "forma del peso (y cuáles superan a la tabla sin el peso)")
 
@@ -1660,8 +2038,10 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
       dict(x=lambda c: rango(*RJ(c)["delta_intervalo_semiancho"], d2)[2:]),
       "semiancho (p84 − p16)/2 de Δ en todas las cadenas de la Tabla B.7")
     A("B7_nota_nlive", "Tabla B.7 (nota)",
-      r"All the fits use \(«n»\) live points, except those of BT-Settl at \(R = 500\) with \(A_V\) fixed (\(«m»\)).",
-      dict(n=lambda c: str(unico(RJ(c)["nlive_resto"])), m=lambda c: str(unico(RJ(c)["nlive_bt500_fija"]))),
+      r"All the fits use «nl».",
+      dict(nl=lambda c: (lambda n, m: rf"\({n}\) live points" if n == m else rf"\({n}\) live points, except those of "
+                         rf"BT-Settl at \(R = 500\) with \(A_V\) fixed (\({m}\))")(unico(RJ(c)["nlive_resto"]),
+                                                                                  unico(RJ(c)["nlive_bt500_fija"]))),
       "`nlive` de las cadenas de la Tabla B.7")
     return L
 
