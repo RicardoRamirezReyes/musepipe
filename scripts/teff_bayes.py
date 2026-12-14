@@ -636,10 +636,10 @@ def _bases_nativas(pls, segs):
 
 
 def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, ventana_halpha=None, quita_muse=None,
-               muse_nativo=False, solo_pares=False, estrella=False):
+               muse_nativo=False, solo_pares=False, estrella=False, run=None):
     """Los datos de `_prepara`, sin los modelos: `tipo_ir_plantillas.preparar` y los segmentos en cgs, con
     `quita_muse` y `r250` ya aplicados (los argumentos, los de `_prepara`). `--ruido-de` lee así la S/N de otro
-    compañero sin cargar la rejilla."""
+    compañero sin cargar la rejilla. `run`: el run de MUSE si no es el de `targets/` (None; `Modelo`)."""
     from scripts import ajuste_conjunto as aj
     from scripts import tipo_ir_plantillas as tp
     if mascara_muse not in MASCARAS_MUSE:
@@ -649,7 +649,8 @@ def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, vent
     mm = MASCARAS_MUSE[mascara_muse]
     p = tp.preparar(slug, "combinado", av_fija=True, bibliotecas=("manara",), h2o_muse=mm["h2o"],
                     quita_o2_muse=mm["quita_o2"], ventana_kms=ventana_lineas, ventana_ha_kms=ventana_halpha,
-                    muse_nativo=muse_nativo, **({"estrella": True} if estrella else {}))
+                    muse_nativo=muse_nativo, **({"estrella": True} if estrella else {}),
+                    **({"run": run} if run else {}))
     segs = aj.segmentos_cgs(slug, p)
     if quita_muse is not None:
         segs = [quita_intervalos(s, INTERVALOS_MUSE[quita_muse]) if s["brazo"] == "vis" else s for s in segs]
@@ -662,7 +663,7 @@ def _segmentos(slug, r250=False, mascara_muse="paper", ventana_lineas=None, vent
 
 def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None,
              ventana_halpha=None, quita_muse=None, muse_nativo=False, solo_pares=False, estrella=False,
-             a_aire=False):
+             a_aire=False, run=None):
     """Como `ajuste_conjunto.preparar(..., btsettl=DIR)` pero con los rangos de la rejilla elegida (aquel fija
     2000–3200 K y log g 2.5–4.5): segmentos en cgs, modelos base por segmento y `Conjunto` (píxeles comunes).
 
@@ -685,13 +686,14 @@ def _prepara(slug, R, r250=False, degrada="cuadratura", mascara_muse="paper", ve
     `solo_pares`: a R = 500, solo los píxeles que R = 250 juntaría de a dos (`_solo_pares`). `estrella`: el segmento
     de MUSE es el de la estrella primaria (`tipo_ir_plantillas.segmento_muse(..., estrella=True)`).
     `a_aire` (`--rejilla-a-aire`): la λ de los dos brazos de la rejilla, de vacío a aire (`rejilla_a_aire`), antes
-    de todo lo demás; la valida antes `valida_rejilla_a_aire`."""
+    de todo lo demás; la valida antes `valida_rejilla_a_aire`. `run`: el run de MUSE si no es el de `targets/`
+    (None; `Modelo`)."""
     from scripts import ajuste_conjunto as aj
     from scripts import tipo_ir_plantillas as tp
     if degrada not in DEGRADA:
         raise ValueError(f"degrada={degrada!r}: debe ser uno de {DEGRADA}")
     p, segs = _segmentos(slug, r250, mascara_muse, ventana_lineas, ventana_halpha, quita_muse, muse_nativo,
-                         solo_pares=solo_pares, estrella=estrella)
+                         solo_pares=solo_pares, estrella=estrella, run=run)
     t0, dt, nt = R["teff"]
     g0, dg, ng = R["logg"]
     p["pls"] = aj.modelos_btsettl(R["dir"], teff=(t0, t0 + (nt - 1) * dt), logg=(g0, g0 + (ng - 1) * dg),
@@ -977,7 +979,8 @@ class Modelo:
                  r250=False, degrada="cuadratura", mascara_muse="paper", ventana_lineas=None, ventana_halpha=None,
                  rk_fijo=None, td_rango=None, quita_muse=None, inyecta_polvo=None, muse_nativo=False, ens_vr=None,
                  ruido_de=None, anclas_ir=None, quita_ir=None, pendiente_ir=None, banda_una_vez=False,
-                 cov_banda=False, solo_pares=False, polvo_en_muse=False, estrella=False, rejilla_a_aire=False):
+                 cov_banda=False, solo_pares=False, polvo_en_muse=False, estrella=False, rejilla_a_aire=False,
+                 run=None):
         """`solo_pares`, `polvo_en_muse` y `estrella` (2026-11-11; False = lo de siempre). `solo_pares`: a R = 500,
         solo los píxeles que el ajuste a R = 250 junta de a dos (`_solo_pares`). `polvo_en_muse`: el exceso de polvo
         r_K · F(2.2 µm) · B_λ(T_d)/B_2.2(T_d) entra también en el espectro MUSE (en las cadenas del paper, solo en el
@@ -1006,7 +1009,10 @@ class Modelo:
         k(ℓ_b) (Matérn 3/2 sobre todos los espectros de la banda), con un parámetro `lnl_<banda>` más por banda; el
         ruido de MUSE lleva su correlación entre bins solo con los datos reales (`_prepara_cov`). `rejilla_a_aire`
         (2026-11-09; False = lo de siempre, pide una rejilla en vacío): la λ de los dos brazos de la rejilla, de vacío
-        a aire, antes de degradarla (`_prepara`, `rejilla_a_aire`)."""
+        a aire, antes de degradarla (`_prepara`, `rejilla_a_aire`). `run` (2026-12-14; None = el del paper en
+        `targets/`, lo de siempre): el run de MUSE de los datos. Lo pasa `modelo_de_cadena` desde el json de la
+        cadena, para que una cadena se reconstruya sobre el espectro en el que corrió aunque `targets/` apunte a otro
+        run (en main, los runs viejos hasta la re-corrida final)."""
         from musepipe.config import load_run_config
         from musepipe.models.tracks import TrackGrid
         from scripts import tipo_ir_indices as tir
@@ -1055,7 +1061,7 @@ class Modelo:
         p, conj = _prepara(slug, R, r250=self.r_analisis == 250, degrada=degrada, mascara_muse=mascara_muse,
                            ventana_lineas=ventana_lineas, ventana_halpha=ventana_halpha, quita_muse=quita_muse,
                            muse_nativo=self.muse_nativo, solo_pares=self.solo_pares, estrella=self.estrella,
-                           a_aire=self.rejilla_a_aire)
+                           a_aire=self.rejilla_a_aire, run=run)
         self.run = p["run"]
         cfg = load_run_config(self.run, project_root=ROOT).config
         self.cfg = cfg
@@ -2161,7 +2167,8 @@ def modelo_de_cadena(d, dir_rejilla=None):
     """El `Modelo` con el que corrió una cadena `libre` sobre los datos (su json: rejilla, datos, resolución,
     degradado, A_V, máscaras y ventanas de MUSE, las opciones del disco y del D.5, MUSE nativo con o sin
     ensanchamiento y velocidad, las anclas del IR, los segmentos del IR quitados, su inclinación, el peso de cada
-    banda, la covarianza por banda y la rejilla llevada a aire) y su punto de máxima verosimilitud
+    banda, la covarianza por banda, la rejilla llevada a aire y el run de MUSE en el que corrió, el `run` del json:
+    desde el 2026-12-14 no el de `targets/`, que puede apuntar a otro) y su punto de máxima verosimilitud
     (`mejor`). Es el único reconstructor: `delta_entre_rejillas.modelo_de` lo llama. `dir_rejilla`: el directorio de
     npz si no es el de `REJILLAS` (ATMO 2020)."""
     if d["modo"] != "libre" or d.get("verdad"):
@@ -2177,7 +2184,8 @@ def modelo_de_cadena(d, dir_rejilla=None):
                  banda_una_vez=bool(d.get("banda_una_vez", False)), cov_banda=bool(d.get("cov_banda", False)),
                  solo_pares=bool(d.get("solo_pares", False)), polvo_en_muse=bool(d.get("polvo_en_muse", False)),
                  estrella=bool(d.get("estrella", False)),
-                 **({"rejilla_a_aire": True} if d.get("rejilla_a_aire") else {}))
+                 **({"rejilla_a_aire": True} if d.get("rejilla_a_aire") else {}),
+                 **({"run": d["run"]} if d.get("run") else {}))
     return mod, np.array([d["mejor"][k] for k in mod.nombres])
 
 

@@ -529,15 +529,17 @@ def curvas_por_biblioteca(pls, res, escala):
 
 def preparar(slug, modo, *, av_fija=False, telurico_ir=True, h2o_muse=True, solo_binado=False,
              bibliotecas=("manara", "lateM", "xshyne"), quita_o2_muse=(), ventana_kms=None, ventana_ha_kms=None,
-             muse_nativo=False, estrella=False):
+             muse_nativo=False, estrella=False, run=None):
     """Plantillas, segmentos, modelos base, rejilla de A_V y A_V de la Tabla 1 de un objeto. `quita_o2_muse`: las
     bandas de O2 de G3 que no se enmascaran en MUSE (`segmento_muse(..., quita_o2=...)`); `ventana_kms` /
     `ventana_ha_kms`, las ventanas de las líneas en MUSE (None = las del run). `muse_nativo`: el segmento de MUSE
     canal a canal (`segmento_muse(..., nativo=True)`); los modelos base siguen a R = 500, así que quien lo pide
     los rehace (`teff_bayes.modelos_base_muse_nativo`). `estrella` (2026-11-11): el segmento de MUSE es el de la
     estrella primaria (`segmento_muse(..., estrella=True)`); el IR sigue siendo el del compañero, así que solo tiene
-    sentido con `modo="muse"` o sacando el IR del ajuste."""
-    run = tir.perfil(slug)["paper"]["run"]
+    sentido con `modo="muse"` o sacando el IR del ajuste. `run` (2026-12-14): el run de MUSE, si no es el del paper
+    en `targets/` (None); así se reconstruye una cadena sobre el run en el que corrió (`teff_bayes.modelo_de_cadena`)
+    aunque `targets/` apunte a otro."""
+    run = run or tir.perfil(slug)["paper"]["run"]
     cfg = load_run_config(run, project_root=ROOT).config
     lo, hi, paso = cfg["g3_atmo_av_axis"]
     av_tabla = float(cfg["h03_av"])
