@@ -1380,6 +1380,49 @@ def sobre_control42(c):
     return max(exceso_av(c, O2)) - math.ceil(PL(c)["av_menos_inyectada_max_por"][O2] * 10 - 1e-9) / 10
 
 
+def rejillas_ambos_r500(c):
+    """Las rejillas de la Tabla B.7, sin BT-Settl ni DRIFT-PHOENIX, ajustadas a los dos compañeros a R = 500 con las
+    tres A_V (AMES-Cond primero)."""
+    por = [{k[0] for a in AVS for k in _filas_b7(c, s, a) if k[1] == 500} for s in SLUGS]
+    g = sorted(set.intersection(*por) - {"btsettl", "drift"})
+    return sorted(g, key=lambda x: x != "ames_cond")
+
+
+def ajustes_con_borde(c, rejilla):
+    """{(slug, A_V): {parámetro: lado}} de los ajustes de `rejilla` a R = 500 que tocan un borde de la rejilla."""
+    return {(s, a): q["bordes_lado"] for s in SLUGS for a in AVS for k, q in _filas_b7(c, s, a).items()
+            if k == (rejilla, 500) and q.get("bordes_lado")}
+
+
+def borde_ames_cond_texto(c):
+    r"""«with the prior on \(A_V\), the posterior of \(\log g\) of ROXs~12~b reaches the upper edge, with and without
+    the weight»: el único ajuste de AMES-Cond a R = 500 que toca un borde, si es el mismo sin el peso."""
+    b, b0 = ajustes_con_borde(c, "ames_cond"), ajustes_con_borde(sin_peso(c), "ames_cond")
+    if len(b) != 1 or len(next(iter(b.values()))) != 1 or b0 != b:
+        raise ValueError(f"bordes de AMES-Cond: {b} / sin el peso {b0}: la frase cambia")
+    (s, a), v = next(iter(b.items()))
+    (p, lado), = v.items()
+    nombre = {"logg": r"\(\log g\)", "teff": r"\(T_{\rm eff}\)"}[p]
+    donde = r"with the prior on \(A_V\)" if a == "prior" else rf"at \(A_V = {float(a):.1f}\)~mag"
+    return rf"{donde}, the posterior of {nombre} of {NOMBRES[s]} reaches the {lado} edge, with and without the weight"
+
+
+def bordes_otra_texto(c, rejilla):
+    """«four of the six fits reach an edge, including the three of ROXs~42B~b»."""
+    b = ajustes_con_borde(c, rejilla)
+    frase = f"{PALABRAS[len(b)]} of the {PALABRAS[len(SLUGS) * len(AVS)]} fits reach an edge"
+    todos = [s for s in SLUGS if all((s, a) in b for a in AVS)]
+    if len(todos) > 1:
+        raise ValueError(f"{rejilla}: todos los ajustes de los dos compañeros tocan un borde: la frase cambia")
+    return frase + (f", including the {PALABRAS[len(AVS)]} of {NOMBRES[todos[0]]}" if todos else "")
+
+
+def ames_cond_menos_bordes(c):
+    """¿AMES-Cond toca un borde en menos ajustes que cada una de las otras rejillas de `rejillas_ambos_r500`?"""
+    n = {g: len(ajustes_con_borde(c, g)) for g in rejillas_ambos_r500(c)}
+    return all(n["ames_cond"] < v for g, v in n.items() if g != "ames_cond")
+
+
 def conclusiones_iguales(c):
     """Lo que las conclusiones dicen de las cadenas, igual con y sin el peso: Δ de ROXs 12 b bajo el nivel a la A_V
     adoptada con las dos rejillas de la Tabla B.6 y con todas las de la B.7, y sobre él a 3.0 mag con todas menos una
@@ -1872,13 +1915,16 @@ def _cifras() -> list[Cifra]:  # noqa: C901 (una lista larga, no lógica)
 
     # ---------------------------------------------------------------- apéndice B: AMES-Cond (Fig. B.6)
     A("apB_ames_cond_intro", "Ap. B",
-      r"repeats the comparison with AMES-Cond, the only other grid of Table~\ref{tab:teff_grids} that we fit to both "
-      r"companions at \(R = 500\) without reaching an edge of the grid without the weight. With the weight, «borde».",
-      dict(borde=borde_ames_cond),
-      "decisión 5: sin el peso, AMES-Cond es la única otra rejilla de la Tabla B.7 sin bordes a R = 500 con prior en los "
-      "dos compañeros; con el peso, el borde que toca",
-      guarda=lambda c: (RJ(sin_peso(c))["sin_borde_r500_ambos"]["ames_cond"] and not any(
-          v for g, v in RJ(sin_peso(c))["sin_borde_r500_ambos"].items() if g != "ames_cond")))
+      r"repeats the comparison with AMES-Cond. Besides BT-Settl and DRIFT-PHOENIX, «otras» are the grids of "
+      r"Table~\ref{tab:teff_grids} that we fit to both companions at \(R = 500\). With AMES-Cond, only one fit reaches "
+      r"an edge of the grid: «borde». With AMES-Dusty, «dusty».",
+      dict(otras=lambda c: " and ".join(tb.REJILLAS_TABLA[g] for g in rejillas_ambos_r500(c)),
+           borde=borde_ames_cond_texto, dusty=lambda c: bordes_otra_texto(c, "ames_dusty")),
+      "2026-12-14 (autor: «sí, pon la primera versión»): las rejillas, además de BT-Settl y DRIFT-PHOENIX, ajustadas a "
+      "los dos compañeros a R = 500; el único ajuste de AMES-Cond en un borde (el mismo sin el peso) y los de "
+      "AMES-Dusty. La guarda: AMES-Cond toca un borde en menos ajustes que las otras, con y sin el peso",
+      guarda=lambda c: (rejillas_ambos_r500(c) == ["ames_cond", "ames_dusty"] and ames_cond_menos_bordes(c)
+                        and ames_cond_menos_bordes(sin_peso(c))))
     A("apB_ames_cond", "Ap. B",
       r"The near-infrared spectra alone give the temperature of all the spectra within \(«i12»\)~K for ROXs~12~b and "
       r"\(«i42»\)~K for ROXs~42B~b. For ROXs~12~b, the MUSE spectrum alone gives nearly the same temperature (\(«tm»\) "
