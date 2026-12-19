@@ -195,6 +195,27 @@ cambie el crop, el centrado de Stage01 o la estructura de stripes.
 | `x06_flux_convention` | la del run | `normrad` o `total` |
 | `x06_wframe` | — | marco de lambda declarado, por delante del QC de A4 |
 
+## C2 Por Exposicion (`musepipe/stages/stage_x01_perexp.py`, cambio 1 de la re-corrida final)
+
+Sin `x01_extraction`, C2 hace lo de siempre (cubo combinado). Con `per_exposure` mide el compañero y los mismos
+controles de C2 en cada exposicion (caja de `x01_apertures`, anillo de `x01_annulus_bkg_px`, apcorr del modelo de
+PSF de esa exposicion en `psf_model_mixture.json`) y combina las MEDIDAS; escribe los mismos productos de C2. El
+error es empirico (controles combinados); `STAT` no se usa. Todavia no divide por R(λ) (cambio 3), y
+`x01_extraction_inputs` (la E4 de siempre) se niega en este modo.
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x01_extraction` | `combined_cube` | `combined_cube` o `per_exposure`; otro valor es un error |
+| `x01_perexp_exclude` | `[]` | `exposure_id` que no entran; uno que el plan no tenga es un error |
+| `x01_perexp_weight_law` | `plan` | `plan` (el `weight` del plan del combinado), `explicit` o `filter_band` |
+| `x01_perexp_weights` | — | `{exposure_id: peso}` para `explicit`: exactamente las exposiciones usadas |
+| `x01_perexp_filter_reference` | — | espectro de D2 (`spec_calibrated_aperture_object.fits`) del que `filter_band` toma λ, `flux_err_stat` y los canales buenos de E1; obligatorio para esa ley, con su sha en el QC |
+| `x01_perexp_filter_bands_A` | `[[6330, 6530], [6600, 6780]]` | bandas de centros del filtro (la banda vecina de Hα, decision 9 del 18-12) |
+| `x01_perexp_filter_step_A` | `12` | paso entre centros, extremos incluidos (33 centros) |
+| `x01_perexp_filter_window_A` | `[6290, 6840]` | canales donde se quita el continuo y se filtra (440) |
+| `x01_perexp_filter_fwhm_A` | la LSF de E1 (`h01_lsf_fwhm_A` → A4) | FWHM del filtro |
+| `x01_perexp_max_workers` | 4 | exposiciones en paralelo (un cubo alineado por hilo) |
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y

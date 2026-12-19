@@ -21,6 +21,7 @@ from ..extraction.product import SpectrumProduct
 from ..io import read_json, read_wavelength_axis, resolve_bunit, write_json
 from ..paths import RunPaths
 from .stage04b_local_surface import run_stage04b, stage04b_config_from_run
+from .stage_x01_perexp import PerExposureExtractionError, extraction_mode
 
 
 @dataclass(frozen=True)
@@ -486,6 +487,13 @@ def compute_stage_x01_products(config, paths=None):
             "Run Stage04b first or set x01_reuse_stage04b=false."
         )
 
+    # `x01_extraction = "per_exposure"` (cambio 1 del plan de la re-corrida final): Aperture en cada exposición y
+    # combinación de las medidas, con los mismos productos. Sin el knob, lo de siempre.
+    if extraction_mode(cfg) == "per_exposure":
+        from .stage_x01_perexp import compute_perexp_products
+
+        return compute_perexp_products(cfg, paths)
+
     inputs = x01_extraction_inputs(cfg, paths)
     extractions = extract_aperture_products(inputs.cube, inputs.wave, inputs.object_yx, **inputs.kwargs)
     qc = _aperture_qc(extractions, cfg, paths, inputs.positions_path, inputs.cube_path,
@@ -502,6 +510,12 @@ def x01_extraction_inputs(config, paths=None) -> X01ExtractionInputs:
     """
 
     cfg = dict(config)
+    if extraction_mode(cfg) == "per_exposure":
+        # E4 extrae sus inyecciones con esta llamada «igual que C2»; en el modo por exposición extraería del cubo
+        # combinado y mediría el rendimiento de otro espectro. Hasta la E4 nueva (cambio 5), se niega.
+        raise PerExposureExtractionError(
+            "x01_extraction = per_exposure: C2 no extrae del cubo combinado, así que no hay una llamada "
+            "«igual que C2» que copiar (la E4 de siempre mediría el rendimiento de otro espectro).")
     run_id = cfg["run_id"]
     root = Path(cfg.get("project_root") or Path.cwd()).resolve()
     paths = stage_x01_paths(run_id, root) if paths is None else paths
@@ -601,13 +615,16 @@ def write_stage_x01_products(product: StageX01Product, config, paths):
     # are kept alongside for diagnostics.
     if "box3" in product.extractions:
         box3 = product.extractions["box3"]
-        np.savez(
-            paths["paths"].stage_dir / "spec_aperture_controls.npz",
+        payload = dict(
             control_spectra=np.asarray(box3.control_spectra_cal, dtype=np.float64),
             control_spectra_raw=np.asarray(box3.control_spectra, dtype=np.float64),
             bkg_mode=np.asarray(box3.bkg_mode),
             apcorr_median=np.asarray(float(np.nanmedian(box3.product.apcorr))),
         )
+        if "extraction" in product.qc:
+            # Solo en el modo por exposición: `control_spectra_raw` significa otra cosa ahí (ver su QC).
+            payload["extraction_mode"] = np.asarray(str(product.qc["extraction"]["mode"]))
+        np.savez(paths["paths"].stage_dir / "spec_aperture_controls.npz", **payload)
     qc = dict(product.qc)
     qc["products"] = product_paths
     write_json(paths["spec_aperture_qc_json"], qc)
@@ -642,12 +659,20 @@ def main(argv=None):
         choices=["auto", "none", "psf_growth_curve"],
         default=None,
     )
+    parser.add_argument(
+        "--extraction",
+        choices=["combined_cube", "per_exposure"],
+        default=None,
+        help="`per_exposure`: Aperture en cada exposición y combinación de las medidas (x01_extraction).",
+    )
     args = parser.parse_args(argv)
     overrides = {}
     if args.no_reuse_stage04b:
         overrides["x01_reuse_stage04b"] = False
     if args.aperture_correction is not None:
         overrides["x01_aperture_correction"] = args.aperture_correction
+    if args.extraction is not None:
+        overrides["x01_extraction"] = args.extraction
     result = run_stage_x01(
         args.run_id,
         project_root=args.project_root,
