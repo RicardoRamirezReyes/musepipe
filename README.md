@@ -277,6 +277,7 @@ musepipe/
   apertures.py    aperturas y controles al mismo radio
   localfit.py     ajuste y sustraccion de superficies locales
   psf.py, stripes.py, covariance.py, injection.py, halosub.py, parallel.py
+  blur.py         borron por exposicion: cuanto mas ancho que la primaria sale el companero
   stages/         implementaciones de etapas migradas
   extraction/     SpectrumProduct (contenedor canonico) y los extractores
   reduction/      driver de esorex, cielo/ZAP, telurico, combinacion
