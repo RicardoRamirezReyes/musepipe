@@ -25,9 +25,17 @@ Lo que reproduce, y cómo (el test nuevo lo comprueba contra los prototipos):
 * **El error** es empírico: la dispersión robusta de los controles combinados con los mismos pesos. `STAT` no se usa
   (`docs/noise_model.md`).
 
-Lo que NO hace todavía: dividir por la respuesta R(λ) (cambio 3) ni la E4 nueva (cambio 5). Mientras tanto
-`x01_extraction_inputs`, que es lo que la E4 de siempre usa para extraer sus inyecciones «igual que C2», se niega en
-este modo: extraería del cubo combinado y mediría el rendimiento de otro espectro.
+* **La respuesta R(λ)** (cambio 3, `x01_perexp_response = true`; la ciencia está en `musepipe/response.py`): una
+  fuente falsa que es la primaria de cada exposición ⊗ su borrón (`musepipe/blur.py`, cambio 2), con el brillo del
+  compañero (`x01_perexp_response_source_spectrum`, un espectro de PSF fitting existente: C4 corre después), puesta
+  en los controles con la fase del compañero y medida igual que él (`measure_response`). Combinada con los mismos
+  pesos, R es la mediana de los controles; el compañero y los controles calibrados se dividen por ella, y la σ
+  empírica sale de los divididos. Los arrays van a `spec_aperture_response.npz`; el QC lo declara en
+  `extraction.response_division`. Sin el knob, el producto es el del cambio 1, al bit.
+
+Lo que NO hace todavía: la E4 nueva (cambio 5). Mientras tanto `x01_extraction_inputs`, que es lo que la E4 de
+siempre usa para extraer sus inyecciones «igual que C2», se niega en este modo: extraería del cubo combinado y
+mediría el rendimiento de otro espectro.
 """
 from __future__ import annotations
 
@@ -35,6 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import warnings
 
 import numpy as np
 from astropy.io import fits
@@ -73,6 +82,8 @@ DEFAULT_MAX_WORKERS = 4
 #: hasta 0.08 Å; `pesos_partidos` usó 0.1 Å).
 MAX_DWAVE_EXPOSURE_A = 0.01
 MAX_DWAVE_REFERENCE_A = 0.1
+#: El producto con la respuesta (cambio 3), junto a los de C2.
+RESPONSE_PRODUCT = "spec_aperture_response.npz"
 
 
 class PerExposureExtractionError(RuntimeError):
@@ -147,6 +158,26 @@ def control_positions(object_yx, star_yx, ny, nx, aperture, *, n_controls, exclu
 
 
 # ------------------------------------------------------------------ medida
+def _measure_at(cube, entero_yx, phase, star, apertura, r_in, r_out, excl, half, add=None):
+    """Caja − anillo × npix_eff en el sello de ``entero_yx`` (con la fase ``phase``), recortado en el borde.
+
+    ``add(y0, y1, x0, x1)``, si se da, devuelve lo que se suma al sello antes de medir (la fuente de la respuesta).
+    Devuelve la medida y npix_eff.
+    """
+
+    _nz, ny, nx = cube.shape
+    y, x = int(entero_yx[0]), int(entero_yx[1])
+    y0, y1, x0, x1 = max(0, y - half), min(ny, y + half + 1), max(0, x - half), min(nx, x + half + 1)
+    sello = np.asarray(cube[:, y0:y1, x0:x1], dtype=np.float64)
+    if add is not None:
+        sello = sello + add(y0, y1, x0, x1)
+    q = (y - y0 + phase[0], x - x0 + phase[1])
+    fondo = annulus_background_spectrum(sello, q, float(r_in), float(r_out),
+                                        exclude_yx=(star[0] - y0, star[1] - x0), exclude_radius=float(excl))
+    flujo, npix_eff = aperture_spectrum(sello, q, apertura)
+    return np.asarray(flujo - fondo * npix_eff, dtype=np.float64), np.asarray(npix_eff, dtype=np.float64)
+
+
 def measure_exposure(cube, wave, model_doc, *, companion_yx, star_yx, controls_yx, apertures, annulus_bkg_px,
                      aperture_correction="auto", growth_curve=None, stamp_half_px=STAMP_HALF_PX):
     """El compañero y sus controles en UNA exposición, en su ventana, con SU modelo de PSF.
@@ -159,7 +190,7 @@ def measure_exposure(cube, wave, model_doc, *, companion_yx, star_yx, controls_y
     """
 
     cube = np.asarray(cube)
-    nz, ny, nx = cube.shape
+    nz = cube.shape[0]
     r_in, r_out, excl = (list(annulus_bkg_px) + [30.0])[:3]
     half = max(int(stamp_half_px), int(math.ceil(float(r_out))) + 2)
     comp = np.asarray(companion_yx, dtype=np.float64)
@@ -167,14 +198,7 @@ def measure_exposure(cube, wave, model_doc, *, companion_yx, star_yx, controls_y
     star = np.asarray(star_yx, dtype=np.float64)
 
     def una(entero_yx, apertura):
-        y, x = int(entero_yx[0]), int(entero_yx[1])
-        y0, y1, x0, x1 = max(0, y - half), min(ny, y + half + 1), max(0, x - half), min(nx, x + half + 1)
-        sello = np.asarray(cube[:, y0:y1, x0:x1], dtype=np.float64)
-        q = (y - y0 + phase[0], x - x0 + phase[1])
-        fondo = annulus_background_spectrum(sello, q, float(r_in), float(r_out),
-                                            exclude_yx=(star[0] - y0, star[1] - x0), exclude_radius=float(excl))
-        flujo, npix_eff = aperture_spectrum(sello, q, apertura)
-        return np.asarray(flujo - fondo * npix_eff, dtype=np.float64), np.asarray(npix_eff, dtype=np.float64)
+        return _measure_at(cube, entero_yx, phase, star, apertura, r_in, r_out, excl, half)
 
     entero = (int(round(float(comp[0]))), int(round(float(comp[1]))))
     out = {}
@@ -193,6 +217,66 @@ def measure_exposure(cube, wave, model_doc, *, companion_yx, star_yx, controls_y
             "apcorr_mode": str(modo),
             "norm_radius_px": float(radio),
         }
+    return out
+
+
+def measure_response(cube, wave, model_doc, baseline, *, source, source_di_yx, amplitude, valid, companion_yx,
+                     star_yx, controls_yx, apertures, annulus_bkg_px, aperture_correction="auto",
+                     stamp_half_px=STAMP_HALF_PX):
+    """La respuesta de UNA exposición en cada control (cambio 3; ``musepipe/response.py``).
+
+    ``source`` es la fuente de brillo 1 de esa exposición (``response.source_images``), cuyo centro está en
+    ``h + fase − source_di_yx`` de su recorte; se suma ``amplitude`` (S) × la fuente con su centro en control + fase del
+    compañero, y se mide como en ``measure_exposure``. ``baseline`` es lo que ``measure_exposure`` dio para la misma
+    exposición (la medida sin la fuente, ``ctrl_raw``). Por apertura devuelve ``by_control`` [n_controles, nz]:
+
+        R = (con − sin) · apcorr^normrad / S     (NaN donde la norma del combinado no vale)
+
+    y ``apcorr_normrad``, la corrección de apertura de esa exposición sin la curva de crecimiento: la fuente va en la
+    convención del radio de normalización, sea cual sea la del flujo del run.
+    """
+
+    cube = np.asarray(cube)
+    nz = cube.shape[0]
+    r_in, r_out, excl = (list(annulus_bkg_px) + [30.0])[:3]
+    half = max(int(stamp_half_px), int(math.ceil(float(r_out))) + 2)
+    comp = np.asarray(companion_yx, dtype=np.float64)
+    phase = comp - np.round(comp)
+    star = np.asarray(star_yx, dtype=np.float64)
+    src = np.asarray(source, dtype=np.float64)
+    if src.ndim != 3 or src.shape[0] != nz or src.shape[1] != src.shape[2]:
+        raise PerExposureExtractionError(f"la fuente tiene forma {src.shape}; se esperaba [{nz}, n, n].")
+    hs = (src.shape[1] - 1) // 2
+    di = np.asarray(source_di_yx, dtype=int)
+    S = np.asarray(amplitude, dtype=np.float64)
+    valid = np.asarray(valid, dtype=bool)
+
+    def suma_en(c):
+        # El origen del recorte de la fuente cae, en la ventana, en c − h + di: su centro, en c + fase.
+        oy, ox = int(c[0]) - hs + int(di[0]), int(c[1]) - hs + int(di[1])
+
+        def add(y0, y1, x0, x1):
+            parche = np.zeros((nz, y1 - y0, x1 - x0), dtype=np.float64)
+            a0, a1 = max(y0, oy), min(y1, oy + src.shape[1])
+            b0, b1 = max(x0, ox), min(x1, ox + src.shape[2])
+            if a1 > a0 and b1 > b0:
+                parche[:, a0 - y0:a1 - y0, b0 - x0:b1 - x0] = (
+                    S[:, None, None] * src[:, a0 - oy:a1 - oy, b0 - ox:b1 - ox])
+            return parche
+
+        return add
+
+    out = {}
+    for apertura in apertures:
+        etiqueta = aperture_label(apertura)
+        a25, _modo, _radio = aperture_correction_from_psf(wave, apertura, model_doc, center_yx=tuple(comp),
+                                                          correction_mode=aperture_correction)
+        f0 = np.asarray(baseline[etiqueta]["ctrl_raw"], dtype=np.float64)
+        f1 = np.asarray([_measure_at(cube, c, phase, star, apertura, r_in, r_out, excl, half, add=suma_en(c))[0]
+                         for c in controls_yx[etiqueta]], dtype=np.float64).reshape(f0.shape)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where(valid[None, :], (f1 - f0) * a25 / S, np.nan)
+        out[etiqueta] = {"by_control": r, "apcorr_normrad": np.asarray(a25, dtype=np.float64)}
     return out
 
 
@@ -424,6 +508,183 @@ def _weights(cfg, law, usadas, medidas, etiqueta_peso, wave_chain, qc00, open_is
     return w, info
 
 
+# ------------------------------------------------------------------ la respuesta (cambio 3)
+def response_enabled(cfg) -> bool:
+    """``x01_perexp_response``: ``true`` divide el compañero y los controles por R(λ); sin la clave, no."""
+
+    v = cfg.get("x01_perexp_response")
+    if v is None:
+        return False
+    if not isinstance(v, bool):
+        raise PerExposureExtractionError(f"`x01_perexp_response` es true o false, no {v!r}.")
+    return v
+
+
+@dataclass(frozen=True)
+class ResponsePreparation:
+    """Lo que la respuesta necesita antes de recorrer las exposiciones (``prepare_response``)."""
+
+    amplitude: np.ndarray            # S(λ), el brillo del compañero
+    cleaning: object                 # response.StampCleaning
+    center_int_chain_yx: tuple       # píxel entero de la primaria en el marco de la cadena
+    star_in_stamp_yx: np.ndarray     # la primaria de B3 dentro del recorte
+    reference: object                # response.PrimaryReference (el combinado)
+    kernels: object                  # blur.BlurKernels
+    angle: float
+    fr: np.ndarray
+    di: np.ndarray
+    qc: dict
+
+
+def _blur_row_qc(fila):
+    keys = ("ok", "sigma_r_px", "sigma_t_px", "fwhm_px", "chi2_nu", "reason")
+    out = {"exposure_id": str(fila["exposure_id"])}
+    for k in keys:
+        if k in fila:
+            v = fila[k]
+            out[k] = bool(v) if k == "ok" else (str(v) if k == "reason" else float(v))
+    return out
+
+
+def prepare_response(cfg, paths, plan, geo, exposures, positions_qc, wave_chain, *, max_workers=1):
+    """S(λ), la limpieza del recorte, la primaria del combinado y el borrón de cada exposición usada.
+
+    El borrón se mide con ``blur.measure_blur`` en ``x01_perexp_blur_band_A`` y se elige con ``blur.choose_kernels``
+    (umbral ``x01_perexp_blur_fwhm_max_px``) sobre las exposiciones que entran: una excluida no pesa en la mediana de
+    su noche.
+    """
+
+    from .. import blur as B
+    from .. import response as RS
+    from ..io import read_wavelength_axis
+    from .stage_e01_psf import binary_offset_px
+
+    stage_dir = paths["paths"].stage_dir
+    ref_cfg = cfg.get("x01_perexp_response_source_spectrum")
+    if not ref_cfg:
+        raise PerExposureExtractionError(
+            "`x01_perexp_response` necesita `x01_perexp_response_source_spectrum`: un espectro de PSF fitting "
+            "(`spec_psffit_object.fits`) que dé el brillo del compañero; C4 corre después de C2, así que se declara uno "
+            "existente y su sha va al QC.")
+    S, s_info = RS.source_spectrum(_resolve_path(ref_cfg, cfg.get("project_root") or "."), wave_chain,
+                                   max_dwave_A=MAX_DWAVE_EXPOSURE_A)
+
+    csv_binaria = stage_dir / "stage_e01_psfao_params.csv"
+    off = binary_offset_px(cfg, positions_qc)
+    campo = RS.field_source_offset(positions_qc)
+    if off is not None:
+        if not csv_binaria.exists():
+            raise PerExposureExtractionError(f"el run declara binaria pero falta {csv_binaria} (C1).")
+        coef, rms = B.binary_ratio_line(csv_binaria)
+        cleaning = RS.StampCleaning(binary_ratio_coef=tuple(float(v) for v in coef),
+                                    binary_offset_yx=(float(off[0]), float(off[1])), field_offset_yx=campo)
+    else:
+        rms = None
+        cleaning = RS.StampCleaning(field_offset_yx=campo)
+
+    # La primaria del cubo combinado: su centroide y su norma por canal.
+    star_chain = np.asarray(geo.primary_chain_yx, dtype=np.float64)
+    sep = float(np.hypot(*(np.asarray(geo.companion_chain_yx, dtype=np.float64) - star_chain)))
+    if sep < RS.KEEP_RADIUS_PX + RS.COMPANION_CLEARANCE_PX:
+        raise PerExposureExtractionError(
+            f"el compañero está a {sep:.1f} px de la primaria: dentro de los {RS.KEEP_RADIUS_PX:g} + "
+            f"{RS.COMPANION_CLEARANCE_PX:g} px de la fuente, que llevaría una copia de él mismo.")
+    ic = np.round(star_chain).astype(int)
+    c_st = star_chain - ic + RS.STAMP_HALF_PX
+    cube_path = Path(paths["stage02_cube_fits"])
+    if not cube_path.exists():
+        raise PerExposureExtractionError(f"falta {cube_path}: la norma de la primaria sale del cubo combinado.")
+    with fits.open(cube_path, memmap=True) as h:
+        data = h["CUBES"].data if "CUBES" in h else h[0].data
+        if data is None:
+            raise PerExposureExtractionError(f"{cube_path.name} no tiene datos.")
+        if data.ndim == 4:
+            if data.shape[0] != 1:
+                raise PerExposureExtractionError(f"{cube_path.name}: {data.shape[0]} cubos; se esperaba uno.")
+            data = data[0]
+        wave_c = (np.asarray(h["WAVELENGTH"].data, dtype=np.float64) if "WAVELENGTH" in h
+                  else read_wavelength_axis(h, data_shape=data.shape))
+        if wave_c.size != wave_chain.size:
+            raise PerExposureExtractionError(f"{cube_path.name}: {wave_c.size} canales; la cadena tiene {wave_chain.size}.")
+        stamps = RS.clean_primary_stamps(data, wave_c, tuple(int(v) for v in ic), c_st, cleaning)
+    dw_c = float(np.max(np.abs(wave_c - wave_chain)))
+    if not dw_c <= MAX_DWAVE_EXPOSURE_A:
+        raise PerExposureExtractionError(f"{cube_path.name}: su eje λ se separa {dw_c:.4f} Å del de la cadena.")
+    psf_path = Path(paths["psf_model_json"])
+    if not psf_path.exists():
+        raise PerExposureExtractionError(f"falta {psf_path}: su `norm_radius_px` es el radio de la norma.")
+    norm_r = float(read_json(psf_path)["norm_radius_px"])
+    ref = RS.primary_reference(stamps, wave_c, star_chain, ic, norm_r)
+    del stamps
+
+    # El borrón de cada exposición (cambio 2).
+    band = [float(v) for v in (cfg.get("x01_perexp_blur_band_A") or B.DEFAULT_BAND_A)]
+    fwhm_max = float(cfg.get("x01_perexp_blur_fwhm_max_px", B.DEFAULT_FWHM_MAX_PX))
+    binaria_banda = B.binary_for_band(cfg, positions_qc, csv_binaria, band)
+    filas = B.measure_blur(plan, exposures, companion_yx=geo.companion_window_yx, primary_yx=geo.primary_window_yx,
+                           band_A=band, binary=binaria_banda, max_workers=max_workers)
+    kernels = B.choose_kernels(filas, [e.exposure_id for e in exposures], fwhm_max_px=fwhm_max)
+    angle = B.direction_angle(np.asarray(geo.companion_chain_yx, dtype=np.float64) - star_chain)
+    fr, di = RS.source_offset(geo.phase_yx, ref.frac0_yx)
+
+    qc = {
+        "division": True,
+        "what": ("R(λ) = [medida con la fuente − sin ella] · apcorr_normrad / S en las posiciones de control, con la "
+                 "fuente = la primaria de cada exposición ⊗ su borrón, normalizada con la primaria del combinado y "
+                 "con el brillo S del compañero; combinada con los pesos del compañero y mediana de los controles"),
+        "source_spectrum": s_info,
+        "primary_reference": {
+            "cube": str(cube_path),
+            "cube_sha256": sha256_file(cube_path),
+            "psf_model": str(psf_path),
+            "psf_model_sha256": sha256_file(psf_path),
+            "max_abs_dwave_A": dw_c,
+            "centroid_bands_A": [[float(a), float(b)] for a, b in RS.CENTROID_BANDS_A],
+            **ref.as_qc(),
+        },
+        "companion_primary_separation_px": sep,
+        "stamp": {
+            "half_px": RS.STAMP_HALF_PX,
+            "keep_radius_px": RS.KEEP_RADIUS_PX,
+            "blur_npad": RS.BLUR_NPAD,
+            "center_int_chain_yx": [int(v) for v in ic],
+        },
+        **cleaning.as_qc(),
+        "binary_ratio_rms": rms,
+        "blur": {
+            "band_A": band,
+            "angle_rad": float(angle),
+            "binary_in_band": None if binaria_banda is None else {
+                "ratio": float(binaria_banda[0]), "offset_yx_px": [float(v) for v in binaria_banda[1]]},
+            "kernels": kernels.as_qc(),
+            "fits": [_blur_row_qc(f) for f in filas],
+        },
+        "source_shift": {"fractional_yx": [float(v) for v in fr], "integer_yx": [int(v) for v in di]},
+        "valid_range": [float(v) for v in RS.VALID_RESPONSE],
+    }
+    return ResponsePreparation(amplitude=S, cleaning=cleaning, center_int_chain_yx=(int(ic[0]), int(ic[1])),
+                               star_in_stamp_yx=c_st, reference=ref, kernels=kernels, angle=float(angle), fr=fr,
+                               di=di, qc=qc)
+
+
+def response_for_exposure(prep, cube, wave, model_doc, baseline, exposure_id, geo, *, apertures, annulus_bkg_px,
+                          aperture_correction="auto"):
+    """La respuesta de una exposición ya cargada: su recorte limpio, su fuente y la medida en los controles."""
+
+    from .. import response as RS
+
+    oy, ox = geo.offset_yx
+    centro = (prep.center_int_chain_yx[0] + int(oy), prep.center_int_chain_yx[1] + int(ox))
+    stamps = RS.clean_primary_stamps(cube, wave, centro, prep.star_in_stamp_yx, prep.cleaning)
+    fuente = RS.source_images(stamps, prep.kernels.kernel(exposure_id), prep.angle, prep.fr, prep.reference)
+    del stamps
+    return measure_response(cube, wave, model_doc, baseline, source=fuente, source_di_yx=prep.di,
+                            amplitude=prep.amplitude, valid=prep.reference.valid,
+                            companion_yx=geo.companion_window_yx, star_yx=geo.primary_window_yx,
+                            controls_yx=geo.controls_window_yx, apertures=apertures, annulus_bkg_px=annulus_bkg_px,
+                            aperture_correction=aperture_correction)
+
+
 def compute_perexp_products(cfg, paths):
     """El producto de C2 en modo por exposición (`StageX01Product`, el mismo tipo que el modo de siempre)."""
 
@@ -485,6 +746,12 @@ def compute_perexp_products(cfg, paths):
 
     from .stage_e01_perobs import load_aligned_exposure
 
+    n_jobs = max(1, int(cfg.get("x01_perexp_max_workers", DEFAULT_MAX_WORKERS)))
+    prep = None
+    if response_enabled(cfg):
+        prep = prepare_response(cfg, paths, plan, geo, usadas, read_json(positions_path), wave_chain,
+                                max_workers=n_jobs)
+
     def una(e):
         cube, _stat, wave = load_aligned_exposure(e, plan)
         del _stat
@@ -498,13 +765,17 @@ def compute_perexp_products(cfg, paths):
                                star_yx=geo.primary_window_yx, controls_yx=geo.controls_window_yx,
                                apertures=apertures, annulus_bkg_px=annulus, aperture_correction=correction,
                                growth_curve=growth_curve)
-        return e.exposure_id, out, dw
+        resp = None
+        if prep is not None:
+            resp = response_for_exposure(prep, cube, wave, modelos[e.exposure_id], out, e.exposure_id, geo,
+                                         apertures=apertures, annulus_bkg_px=annulus, aperture_correction=correction)
+        return e.exposure_id, out, dw, resp
 
-    n_jobs = max(1, int(cfg.get("x01_perexp_max_workers", DEFAULT_MAX_WORKERS)))
     with ThreadPoolExecutor(max_workers=n_jobs) as pool:
         filas = list(pool.map(una, usadas))
-    medidas = {i: m for i, m, _ in filas}
-    dwave = max(d for _, _, d in filas)
+    medidas = {i: m for i, m, _, _ in filas}
+    respuestas = {i: r for i, _, _, r in filas}
+    dwave = max(d for _, _, d, _ in filas)
 
     etiqueta_peso = "box3" if "box3" in etiquetas else etiquetas[0]
     qc00 = _read_optional_json(paths["stage00q_qc_json"])
@@ -518,7 +789,11 @@ def compute_perexp_products(cfg, paths):
     plan_sha = sha256_file(plan_path) if plan_path.exists() else ""
     bkg_mode = f"annulus_{annulus[0]:g}_{annulus[1]:g}"
 
+    from .. import response as RS
+
     extractions = {}
+    arrays_respuesta = {}
+    resumen_respuesta = {}
     for apertura, etiqueta in zip(apertures, etiquetas):
         m = [medidas[e.exposure_id][etiqueta] for e in usadas]
         apc = np.asarray([x["apcorr"] for x in m])
@@ -526,7 +801,38 @@ def compute_perexp_products(cfg, paths):
         raw = combine_weighted([np.vstack([x["obj_raw"][None], x["ctrl_raw"]]) for x in m], w)
         apcorr = np.sum(w[:, None] * apc, axis=0)
         npix_eff = combine_weighted([x["npix_eff"] for x in m], w)
-        sigma = robust_sigma_axis0(cal[1:])
+        sigma_raw = robust_sigma_axis0(cal[1:])
+        sigma = sigma_raw
+        if prep is not None:
+            # La respuesta: combinada sobre las exposiciones con los pesos del compañero, mediana de los controles;
+            # el compañero y los controles calibrados se dividen por ella, y la σ empírica sale de los divididos.
+            por_control = combine_weighted([respuestas[e.exposure_id][etiqueta]["by_control"] for e in usadas], w)
+            r_sin = RS.median_over_controls(por_control)
+            R, rellenos = RS.sanitize_response(r_sin)
+            cal = cal / R[None, :]
+            sigma = robust_sigma_axis0(cal[1:])
+            por_exp = np.array([RS.median_over_controls(respuestas[e.exposure_id][etiqueta]["by_control"])
+                                for e in usadas])
+            arrays_respuesta.update({
+                f"{etiqueta}_response": R,
+                f"{etiqueta}_response_unsanitized": r_sin,
+                f"{etiqueta}_filled_channels": rellenos,
+                f"{etiqueta}_by_control": por_control,
+                f"{etiqueta}_by_exposure_median": por_exp,
+            })
+            # Para el QC: dispersión entre controles (desviación estándar de su mediana en 8400–8900 Å, como
+            # `arma.py`) y la mediana de cada exposición en esa banda.
+            k = (wave_chain >= 8400.0) & (wave_chain <= 8900.0)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                med_control = np.nanmedian(por_control[:, k], axis=1)
+                med_exp = np.nanmedian(por_exp[:, k], axis=1)
+            resumen_respuesta[etiqueta] = {
+                "n_filled_channels": int(rellenos.sum()),
+                "median_by_band": RS.band_medians(wave_chain, R),
+                "spread_between_controls_8400_8900": float(np.nanstd(med_control, ddof=1)),
+                "by_exposure_median_8400_8900": {e.exposure_id: float(v) for e, v in zip(usadas, med_exp)},
+            }
         modos = sorted({x["apcorr_mode"] for x in m})
         header = {
             "FORMATV": FORMAT_VERSION,
@@ -550,14 +856,16 @@ def compute_perexp_products(cfg, paths):
             "NEXP": int(len(usadas)),
             "COMBMODE": f"perexp_{law}",
         }
+        if prep is not None:
+            header["RESPDIV"] = "blurred_primary"
         product = SpectrumProduct(wave_A=wave_chain, flux=cal[0], flux_err=sigma, flux_err_emp=sigma,
                                   apcorr=apcorr, npix_eff=npix_eff, flags=flags, header=header)
         product.validate()
         extractions[etiqueta] = ApertureExtraction(
             product=product,
             raw_flux=raw[0],
-            raw_flux_err=sigma / apcorr,
-            raw_flux_err_emp=sigma / apcorr,
+            raw_flux_err=sigma_raw / apcorr,
+            raw_flux_err_emp=sigma_raw / apcorr,
             controls_yx=list(geo.controls_chain_yx[etiqueta]),
             control_spectra=raw[1:],
             aperture=dict(apertura),
@@ -597,9 +905,27 @@ def compute_perexp_products(cfg, paths):
         "control_spectra_raw": ("en este modo, los controles combinados con el anillo restado y sin la corrección "
                                 "de apertura (en el modo del cubo combinado, sin restar el anillo)"),
         "apcorr_column": "media pesada de la corrección de cada exposición; flux NO es raw_flux × apcorr",
-        "response_division": "no (cambio 3 del plan)",
+        "response_division": "no (`x01_perexp_response` no está puesto)",
     }
-    return StageX01Product(extractions=extractions, qc=qc)
+    if prep is None:
+        return StageX01Product(extractions=extractions, qc=qc)
+    qc["extraction"]["response_division"] = {
+        **prep.qc,
+        "by_aperture": resumen_respuesta,
+        "applied_to": ("flux, los controles calibrados (`control_spectra`) y la σ empírica, que sale de los controles "
+                       "divididos; `raw_flux`, `raw_flux_err` y `control_spectra_raw` quedan sin dividir"),
+        "product": RESPONSE_PRODUCT,
+    }
+    arrays_respuesta.update({
+        "wave_A": wave_chain,
+        "exposures": np.asarray([e.exposure_id for e in usadas]),
+        "weights": np.asarray(w, dtype=np.float64),
+        "kernels_px": np.asarray([prep.kernels.kernel(e.exposure_id) for e in usadas], dtype=np.float64),
+        "source_spectrum": prep.amplitude,
+        "primary_norm": prep.reference.norm,
+        "primary_norm_valid": prep.reference.valid,
+    })
+    return StageX01Product(extractions=extractions, qc=qc, arrays=arrays_respuesta)
 
 
 __all__ = [
@@ -619,5 +945,11 @@ __all__ = [
     "filter_centers_A",
     "load_filter_reference",
     "measure_exposure",
+    "measure_response",
     "normalise",
+    "prepare_response",
+    "response_enabled",
+    "response_for_exposure",
+    "RESPONSE_PRODUCT",
+    "ResponsePreparation",
 ]

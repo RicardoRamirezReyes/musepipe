@@ -200,8 +200,8 @@ cambie el crop, el centrado de Stage01 o la estructura de stripes.
 Sin `x01_extraction`, C2 hace lo de siempre (cubo combinado). Con `per_exposure` mide el compañero y los mismos
 controles de C2 en cada exposicion (caja de `x01_apertures`, anillo de `x01_annulus_bkg_px`, apcorr del modelo de
 PSF de esa exposicion en `psf_model_mixture.json`) y combina las MEDIDAS; escribe los mismos productos de C2. El
-error es empirico (controles combinados); `STAT` no se usa. Todavia no divide por R(λ) (cambio 3), y
-`x01_extraction_inputs` (la E4 de siempre) se niega en este modo.
+error es empirico (controles combinados); `STAT` no se usa. Con `x01_perexp_response` divide el compañero y los
+controles por la respuesta R(λ) (cambio 3, abajo). `x01_extraction_inputs` (la E4 de siempre) se niega en este modo.
 
 | clave | por defecto | que hace |
 |---|---|---|
@@ -215,6 +215,22 @@ error es empirico (controles combinados); `STAT` no se usa. Todavia no divide po
 | `x01_perexp_filter_window_A` | `[6290, 6840]` | canales donde se quita el continuo y se filtra (440) |
 | `x01_perexp_filter_fwhm_A` | la LSF de E1 (`h01_lsf_fwhm_A` → A4) | FWHM del filtro |
 | `x01_perexp_max_workers` | 4 | exposiciones en paralelo (un cubo alineado por hilo) |
+
+La respuesta R(λ) (`musepipe/response.py`, cambio 3 de la re-corrida final). Una fuente falsa, la primaria de cada
+exposicion ⊗ su borron (`musepipe/blur.py`, cambio 2), normalizada con la primaria del cubo combinado
+(`stage02_xcorr_cube_stack.fits`, suma dentro de `norm_radius_px` de `psf_model.json`) y con el brillo del compañero,
+se pone en cada control con la fase del compañero y se mide igual que el: R = (con − sin) · apcorr_normrad / S,
+combinada con los mismos pesos y mediana de los controles; canales con R no finita, ≤ 0.2 o ≥ 5, interpolados. Se
+dividen `flux`, `control_spectra` y la σ empirica; `raw_flux` y `control_spectra_raw` no. Los arrays van a
+`spec_aperture_response.npz` y el QC lo declara en `extraction.response_division`. Pedirla en el modo del cubo
+combinado es un error.
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x01_perexp_response` | `false` | `true` divide por R; otro valor que no sea booleano es un error |
+| `x01_perexp_response_source_spectrum` | — | espectro de PSF fitting (`spec_psffit_object.fits`) del que sale el brillo S del compañero (flux/apcorr, mediana corrida de 81 canales, suelo del 5 % de su mediana en 8400–8900 Å); obligatorio con la respuesta (C4 corre despues de C2), con su sha en el QC |
+| `x01_perexp_blur_band_A` | `[8400, 8900]` | banda en que se mide el borron de cada exposicion |
+| `x01_perexp_blur_fwhm_max_px` | `2.0` | por encima de este FWHM del borron (o sin ajuste) la exposicion toma la mediana de su noche |
 
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 

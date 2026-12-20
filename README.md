@@ -278,6 +278,7 @@ musepipe/
   localfit.py     ajuste y sustraccion de superficies locales
   psf.py, stripes.py, covariance.py, injection.py, halosub.py, parallel.py
   blur.py         borron por exposicion: cuanto mas ancho que la primaria sale el companero
+  response.py     respuesta R(λ) de C2 por exposicion: la primaria ensanchada puesta en los controles
   stages/         implementaciones de etapas migradas
   extraction/     SpectrumProduct (contenedor canonico) y los extractores
   reduction/      driver de esorex, cielo/ZAP, telurico, combinacion

@@ -28,6 +28,8 @@ from .stage_x01_perexp import PerExposureExtractionError, extraction_mode
 class StageX01Product:
     extractions: dict[str, ApertureExtraction]
     qc: dict
+    # Solo en el modo por exposición con la respuesta (cambio 3): los arrays de `spec_aperture_response.npz`.
+    arrays: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -493,6 +495,10 @@ def compute_stage_x01_products(config, paths=None):
         from .stage_x01_perexp import compute_perexp_products
 
         return compute_perexp_products(cfg, paths)
+    if cfg.get("x01_perexp_response"):
+        # La respuesta se mide en las exposiciones: sobre el cubo combinado el knob no haría nada, y en silencio.
+        raise PerExposureExtractionError(
+            "`x01_perexp_response` solo vale con `x01_extraction = per_exposure`.")
 
     inputs = x01_extraction_inputs(cfg, paths)
     extractions = extract_aperture_products(inputs.cube, inputs.wave, inputs.object_yx, **inputs.kwargs)
@@ -625,6 +631,12 @@ def write_stage_x01_products(product: StageX01Product, config, paths):
             # Solo en el modo por exposición: `control_spectra_raw` significa otra cosa ahí (ver su QC).
             payload["extraction_mode"] = np.asarray(str(product.qc["extraction"]["mode"]))
         np.savez(paths["paths"].stage_dir / "spec_aperture_controls.npz", **payload)
+    if product.arrays:
+        from .stage_x01_perexp import RESPONSE_PRODUCT
+
+        destino = paths["paths"].stage_dir / RESPONSE_PRODUCT
+        np.savez(destino, **product.arrays)
+        product_paths["response"] = str(destino)
     qc = dict(product.qc)
     qc["products"] = product_paths
     write_json(paths["spec_aperture_qc_json"], qc)
