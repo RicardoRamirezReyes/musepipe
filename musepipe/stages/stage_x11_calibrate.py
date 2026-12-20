@@ -538,7 +538,8 @@ def _telluric_sys(wave, flux, corrections):
 
 
 def _error_budget_rows(flux_err_stat, sys_fluxcal, sys_psf, sys_sky, sys_telluric, sys_continuum,
-                       corrections, sys_fluxcal_declared=None, control_mean_err=None):
+                       corrections, sys_fluxcal_declared=None, control_mean_err=None,
+                       response_division=None):
     rows = [
         {
             "term": "stat",
@@ -599,29 +600,53 @@ def _error_budget_rows(flux_err_stat, sys_fluxcal, sys_psf, sys_sky, sys_telluri
     # El sesgo del fondo local viaja SIEMPRE, medido o no: si no se ha medido para
     # este run, la fila lo dice. Un termino ausente se lee como inexistente.
     medido = corrections.bkg_selfsub_frac is not None
-    rows.append({
-        "term": "background_selfsub",
-        "type": "bias_declared_not_applied",
-        "value": (None if not medido else float(corrections.bkg_selfsub_frac)),
-        "median": None,
-        "source": (corrections.bkg_selfsub_source or
-                   ("" if medido else "NO MEDIDO para este run")),
-        "note": (
-            "SESGO con signo, no un error simetrico: el anillo de fondo se come parte de las "
-            "alas de la compañera y el flujo sale CORTO. La apcorr no lo corrige (corrige "
-            "perdidas de apertura, no lo que el fondo resta). NO se pliega en `flux_err_total` "
-            "ni se aplica al flujo: hacerlo moveria decisiones congeladas. La LINEA ya lo lleva "
-            "absorbido por el throughput de E4, que se mide con el mismo fondo; el CONTINUO no "
-            "tiene equivalente. Medido por inyeccion-recuperacion: -3.5 % (ROXs 12 b) y -1.6 % "
-            "(ROXs 42B b) al radio en produccion "
-            "(docs/2026-09-12_como_se_elige_el_radio_del_anillo.md)."
-            if medido else
-            "SESGO del fondo local sobre el continuo de la compañera, sin medir para este run. "
-            "Se declara en vez de omitirse: un termino ausente se lee como inexistente. Se mide "
-            "con `scripts/m_elige_r_out.py` (termino B) y se declara en "
-            "`x11_bkg_selfsub_frac`."
-        ),
-    })
+    if response_division:
+        # Cambio 6 de la re-corrida final: con C2 por exposicion dividido por R(λ)
+        # (cabecera RESPDIV del producto de C2) el sesgo queda corregido.
+        fila = {
+            "term": "background_selfsub",
+            "type": "applied_via_response",
+            "value": None,
+            "median": None,
+            "source": f"C2: RESPDIV={response_division} (spec_aperture_response.npz)",
+            "note": (
+                "SESGO corregido por R(λ) de C2 por exposicion (cambio 3 de la re-corrida final): R se "
+                "mide con una fuente con la imagen y el brillo del compañero puesta en los controles y "
+                "medida con la MISMA caja y el MISMO anillo, asi que lo que el anillo se come de las alas "
+                "del compañero se lo come tambien de la fuente, y dividir por R lo corrige, en el continuo "
+                "y en la linea. El termino B no se vuelve a medir."
+            ),
+        }
+        if medido:
+            fila["declared_value_superseded"] = float(corrections.bkg_selfsub_frac)
+            fila["declared_source"] = corrections.bkg_selfsub_source
+            fila["note"] += (" El valor de `x11_bkg_selfsub_frac` se midio sin R (cubo combinado) y "
+                             "no se aplica.")
+        rows.append(fila)
+    else:
+        rows.append({
+            "term": "background_selfsub",
+            "type": "bias_declared_not_applied",
+            "value": (None if not medido else float(corrections.bkg_selfsub_frac)),
+            "median": None,
+            "source": (corrections.bkg_selfsub_source or
+                       ("" if medido else "NO MEDIDO para este run")),
+            "note": (
+                "SESGO con signo, no un error simetrico: el anillo de fondo se come parte de las "
+                "alas de la compañera y el flujo sale CORTO. La apcorr no lo corrige (corrige "
+                "perdidas de apertura, no lo que el fondo resta). NO se pliega en `flux_err_total` "
+                "ni se aplica al flujo: hacerlo moveria decisiones congeladas. La LINEA ya lo lleva "
+                "absorbido por el throughput de E4, que se mide con el mismo fondo; el CONTINUO no "
+                "tiene equivalente. Medido por inyeccion-recuperacion: -3.5 % (ROXs 12 b) y -1.6 % "
+                "(ROXs 42B b) al radio en produccion "
+                "(docs/2026-09-12_como_se_elige_el_radio_del_anillo.md)."
+                if medido else
+                "SESGO del fondo local sobre el continuo de la compañera, sin medir para este run. "
+                "Se declara en vez de omitirse: un termino ausente se lee como inexistente. Se mide "
+                "con `scripts/m_elige_r_out.py` (termino B) y se declara en "
+                "`x11_bkg_selfsub_frac`."
+            ),
+        })
     if control_mean_err is not None:
         rows.append({
             "term": "control_mean",
@@ -778,6 +803,8 @@ def calibrate_spectrum_product(
         corrections,
         sys_fluxcal_declared=sys_fluxcal_declared,
         control_mean_err=err_control_mean,
+        # C2 por exposicion dividido por R lo declara en su cabecera (cambio 3): el sesgo del fondo queda corregido.
+        response_division=(str(product.header.get("RESPDIV")) if product.header.get("RESPDIV") else None),
     )
     return CalibratedProduct(
         method=method,

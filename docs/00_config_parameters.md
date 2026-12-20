@@ -254,6 +254,12 @@ los otros esquemas de la Tabla 3, como hoy).
 |---|---|---|
 | `x11_subtract_control_mean` | — | lista de metodos de C2-C6 (p. ej. `["aperture"]`); `[]` = nada; otro valor, un metodo desconocido o repetido es un error |
 
+**El sesgo del fondo con R (cambio 6).** La fila `background_selfsub` del presupuesto de D2 dice hoy «declarado, no
+aplicado» (`x11_bkg_selfsub_frac`, el termino B, medido sin R). Si el producto de C2 de un metodo trae `RESPDIV` (C2 por
+exposicion dividido por R, cambio 3), su fila es `applied_via_response`: R se mide con la misma caja y el mismo anillo y
+corrige lo que el anillo se come de las alas; `value` va vacio y el valor declarado, si lo hay, viaja como
+`declared_value_superseded`, sin aplicarse. Sin `RESPDIV`, la fila de siempre.
+
 ## E4r: Rendimiento De Hα Con La Fuente De R (`stage_h04r_response_injection.py`, cambio 5 de la re-corrida final)
 
 Etapa opcional entre E1 y E3 (`docs/spec_E4r_codex_response_injection.md`). Necesita C2 por exposicion con la
