@@ -232,6 +232,28 @@ combinado es un error.
 | `x01_perexp_blur_band_A` | `[8400, 8900]` | banda en que se mide el borron de cada exposicion |
 | `x01_perexp_blur_fwhm_max_px` | `2.0` | por encima de este FWHM del borron (o sin ajuste) la exposicion toma la mediana de su noche |
 
+## D2: Resta De La Media De Los Controles (`stage_x11_calibrate.py`, cambio 4 de la re-corrida final)
+
+Sin `x11_subtract_control_mean`, D2 hace lo de siempre. Con una lista de metodos, a cada uno de ellos:
+
+- al compañero se le resta, canal a canal, la media (`nanmean`) de sus controles calibrados, antes del continuo y
+  de los sistematicos (`cont_runmed`, `cont_poly` y `sys_*` salen del flujo restado);
+- el error de esa media, SD (ddof 1) de los controles / sqrt(n) por canal y suavizado como `flux_err_stat`, va en
+  cuadratura en `flux_err_stat` y por tanto en `flux_err_total` (columnas nuevas `control_mean` y
+  `err_control_mean`; fila `control_mean` del presupuesto; cabecera `CTRLSUB`). `flux_err_emp` sigue siendo el de su etapa C (C2-C6), sin ella;
+- a cada control se le resta la media de los OTROS n − 1: su media queda en 0 y su dispersion entre controles sube
+  exactamente n/(n − 1). Esos son los `control_spectra` de `spec_calibrated_<metodo>_controls.npz` que leen E1, E2
+  y G2; los de antes van en el mismo npz (`control_spectra_before_mean_subtraction`, con `control_mean` y
+  `control_mean_err`). `continuum_bias` sale de los controles restados (~0).
+
+Un canal con flujo y menos de 2 controles finitos es un error. El QC lo declara en `control_mean_subtraction`.
+Decisiones f, 3 y 4 del plan de la re-corrida final (18-12); en los runs finales, solo `aperture` (decision 8, A2:
+los otros esquemas de la Tabla 3, como hoy).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x11_subtract_control_mean` | — | lista de metodos de C2-C6 (p. ej. `["aperture"]`); `[]` = nada; otro valor, un metodo desconocido o repetido es un error |
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y
