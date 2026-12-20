@@ -4109,6 +4109,47 @@ STAGES: list[dict] = [
         ),
     ),
     dict(
+        id="E4r", slug="E4r_response_injection", title="Rendimiento de Hα con la fuente de R",
+        block="E · Detección y límites",
+        spec="spec_E4r_codex_response_injection.md", run_override=None,
+        what=("Inyecta una línea de Hα con la MISMA fuente que R (la primaria de cada exposición ⊗ su "
+              "borrón) en las posiciones de control de cada exposición, combina como C2, divide por la R "
+              "de C2 y mide con el filtro de E1 qué fracción de la línea se recupera."),
+        inputs=("C2 por exposición con la respuesta (`spec_aperture_response.npz`, `spec_aperture_qc.json`), "
+                "D2 (`spec_calibrated_aperture_object.fits`: el error y los canales del filtro), E1 (el pico de "
+                "Aperture, `halpha_detection_by_method.csv`) y los cubos por exposición"),
+        outputs=("`tables/injection_throughput_response.csv`, `stages/stage_h04r_injections.npz` y "
+                 "`stages/stage_h04r_qc.json`"),
+        downstream=("E3 y G2, SOLO para los métodos de `h04r_apply_to_methods` (hoy `aperture`); sin el knob "
+                    "siguen leyendo a E4."),
+        exec=dict(kind="module_main", target="musepipe.stages.stage_h04r_response_injection",
+                  cost="Medio: una pasada por las exposiciones de C2 en la ventana de Hα (~10–15 min por objeto)."),
+        qc="stages/stage_h04r_qc.json", qc_optional=True,
+        decisions=[
+            ("**La línea con la fuente de R** (decisión 2, opción A, del autor, 18-12): R ya corrige la PSF "
+             "real, el borrón y el anillo; lo que queda es el filtro y el continuo local. El prototipo dio "
+             "T(5) = 0.9978 (ROXs 12 b) y 0.9964 (ROXs 42B b).", "spec_E4r_codex_response_injection.md"),
+            ("**El error que lee E3 es T ⊕ q** (autor, 19-12): la SD entre posiciones / √n y q, la "
+             "diferencia en Hα entre R sin borrón y con borrón, en cuadratura; sin el término de la PSF "
+             "±10 % de E4, porque aquí el modelo no forma la línea.", "spec_E4r_codex_response_injection.md"),
+            ("**Diferencial, sin completitud**: con línea − sin línea sobre los mismos datos, el ruido se "
+             "cancela; para la fracción de detecciones a cada S/N hay que inyectar sobre el ruido, como E4.",
+             "spec_E4r_codex_response_injection.md"),
+        ],
+        checks=None,
+        salient=["status", "line.center_A", "blur.q", "throughput.per_method_at_snr5"],
+        checks_md=(
+            "## Los términos de este QC, en físico\n\n"
+            "| Término | Qué es | Por qué importa |\n|---|---|---|\n"
+            "| `checks.v1_response_is_c2` | La R que mide esta etapa en la ventana contra la de C2. | Si no "
+            "coinciden, la fuente no es la de C2 y T no corrige lo que C2 dividió. |\n"
+            "| `blur.q` | R sin borrón / R con borrón − 1 en Hα. | Es lo que cuesta suponer en Hα el borrón "
+            "medido en el rojo; entra en el error de T. |\n"
+            "| `line.injection_center_cube_A` | Dónde se inyecta la línea en el eje del cubo. | D2 corrige el "
+            "eje λ: la línea va donde D2 la pone en el centro del filtro. |\n"
+        ),
+    ),
+    dict(
         id="C7", slug="C7_perexp_combine", title="Extracción por exposición y combinación",
         block="C · Extracción",
         spec="spec_C7_codex_perexp_combine.md", run_override=None,

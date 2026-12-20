@@ -236,6 +236,35 @@ def measure_response(cube, wave, model_doc, baseline, *, source, source_di_yx, a
     convención del radio de normalización, sea cual sea la del flujo del run.
     """
 
+    valid = np.asarray(valid, dtype=bool)
+    S = np.asarray(amplitude, dtype=np.float64)
+    con = measure_with_source(cube, wave, model_doc, source=source, source_di_yx=source_di_yx, amplitude=S,
+                              companion_yx=companion_yx, star_yx=star_yx, controls_yx=controls_yx,
+                              apertures=apertures, annulus_bkg_px=annulus_bkg_px,
+                              aperture_correction=aperture_correction, stamp_half_px=stamp_half_px)
+    out = {}
+    for apertura in apertures:
+        etiqueta = aperture_label(apertura)
+        a25 = con[etiqueta]["apcorr_normrad"]
+        f0 = np.asarray(baseline[etiqueta]["ctrl_raw"], dtype=np.float64)
+        f1 = con[etiqueta]["with_source"].reshape(f0.shape)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            r = np.where(valid[None, :], (f1 - f0) * a25 / S, np.nan)
+        out[etiqueta] = {"by_control": r, "apcorr_normrad": a25}
+    return out
+
+
+def measure_with_source(cube, wave, model_doc, *, source, source_di_yx, amplitude, companion_yx, star_yx,
+                        controls_yx, apertures, annulus_bkg_px, aperture_correction="auto",
+                        stamp_half_px=STAMP_HALF_PX):
+    """Los controles de UNA exposición medidos con ``amplitude`` × la fuente sumada en cada uno.
+
+    La fuente (``response.source_images``) se pone con su centro en control + fase del compañero, como en
+    ``measure_response``; ``amplitude`` es por canal (el brillo S del compañero para R, una línea para la E4 con la
+    fuente de R, cambio 5). Por apertura devuelve ``with_source`` [n_controles, nz], la medida SIN corrección de
+    apertura, y ``apcorr_normrad``, la corrección de esa exposición sin la curva de crecimiento.
+    """
+
     cube = np.asarray(cube)
     nz = cube.shape[0]
     r_in, r_out, excl = (list(annulus_bkg_px) + [30.0])[:3]
@@ -249,7 +278,6 @@ def measure_response(cube, wave, model_doc, baseline, *, source, source_di_yx, a
     hs = (src.shape[1] - 1) // 2
     di = np.asarray(source_di_yx, dtype=int)
     S = np.asarray(amplitude, dtype=np.float64)
-    valid = np.asarray(valid, dtype=bool)
 
     def suma_en(c):
         # El origen del recorte de la fuente cae, en la ventana, en c − h + di: su centro, en c + fase.
@@ -271,12 +299,9 @@ def measure_response(cube, wave, model_doc, baseline, *, source, source_di_yx, a
         etiqueta = aperture_label(apertura)
         a25, _modo, _radio = aperture_correction_from_psf(wave, apertura, model_doc, center_yx=tuple(comp),
                                                           correction_mode=aperture_correction)
-        f0 = np.asarray(baseline[etiqueta]["ctrl_raw"], dtype=np.float64)
         f1 = np.asarray([_measure_at(cube, c, phase, star, apertura, r_in, r_out, excl, half, add=suma_en(c))[0]
-                         for c in controls_yx[etiqueta]], dtype=np.float64).reshape(f0.shape)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            r = np.where(valid[None, :], (f1 - f0) * a25 / S, np.nan)
-        out[etiqueta] = {"by_control": r, "apcorr_normrad": np.asarray(a25, dtype=np.float64)}
+                         for c in controls_yx[etiqueta]], dtype=np.float64).reshape(len(controls_yx[etiqueta]), nz)
+        out[etiqueta] = {"with_source": f1, "apcorr_normrad": np.asarray(a25, dtype=np.float64)}
     return out
 
 
@@ -946,6 +971,7 @@ __all__ = [
     "load_filter_reference",
     "measure_exposure",
     "measure_response",
+    "measure_with_source",
     "normalise",
     "prepare_response",
     "response_enabled",

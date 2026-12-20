@@ -436,6 +436,21 @@ def compute_stage_g2(cfg, paths):
 def _resolve_throughput(cfg, paths, method):
     if cfg.get("g2_throughput") is not None:
         return float(cfg["g2_throughput"]), "config.g2_throughput"
+    # Cambio 5 de la re-corrida final: con `h04r_apply_to_methods`, el de E4r (la linea con la fuente de R). Sin E4r,
+    # o si no paso, error: nunca el de E4 en silencio.
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    if method in _e4r_methods(cfg):
+        _filas, qc4r = load_response_throughput(
+            stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or paths["paths"].project_root), method)
+        per = ((qc4r.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
+        if per.get("throughput") is None or not float(per["throughput"]) > 0:
+            raise RuntimeError(f"stage_h04r_qc.json no trae un throughput positivo para {method!r}.")
+        return float(per["throughput"]), "stage_h04r_qc.per_method_at_snr5"
     h04 = _read_optional(paths["paths"].stage_dir / "stage_h04_qc.json") or {}
     per = ((h04.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
     if per.get("throughput") is not None and float(per["throughput"]) > 0:

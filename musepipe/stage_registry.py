@@ -209,6 +209,14 @@ STAGES: tuple[Stage, ...] = (
     # C7: solo aplica a objetos que declaran exposiciones.
     Stage("E4b", "E4b_perexp_injection", "E", "stages/stage_h04b_qc.json",
           qc_optional=True, exec_kind="module_main"),
+    # E4r mide el throughput de la linea con la MISMA fuente que R (la primaria de
+    # cada exposicion ⊗ su borron) sobre C2 por exposicion (cambio 5 de la
+    # re-corrida final, decision 2 del autor). Corre despues de D2 y E1 (usa su
+    # filtro) y antes de E3. E3 y G2 la leen SOLO para los metodos de
+    # `h04r_apply_to_methods`, que es explicito y va al QC de E3; sin el knob,
+    # siguen con E4. Opcional: solo existe si C2 corrio por exposicion con R.
+    Stage("E4r", "E4r_response_injection", "E", "stages/stage_h04r_qc.json",
+          qc_optional=True, exec_kind="module_main"),
     Stage("E5", "E5_contrast_curves", "E", "stages/stage_h05_qc.json",
           qc_optional=True, exec_kind="module_main"),
     Stage("E6", "E6_roc_curves", "E", "stages/stage_h06_qc.json",

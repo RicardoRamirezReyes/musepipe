@@ -92,6 +92,7 @@ Cadena ROXs 12 (A→G). Los QC viven en `runs/<RUN>/stages/`.
 | E2 | Batería de artefactos | `musepipe/stages/stage_h02_artifacts.py` | `scripts/stage_h02_artifacts.sh` | `stage_h02_qc.json` |
 | E3 | Límites superiores (Ṁ) | `musepipe/stages/stage_h03_limits.py` | `scripts/stage_h03_limits.sh` | `stage_h03_qc.json` |
 | E4 | Inyección-recuperación | `musepipe/stages/stage_h04_injection.py` | `scripts/stage_h04_injection.sh` | `stage_h04_qc.json` |
+| E4r | Rendimiento de Hα con la fuente de R (opcional; tras D2 y E1) | `musepipe/stages/stage_h04r_response_injection.py` | — | `stage_h04r_qc.json` |
 | E5 | Curvas de contraste | `musepipe/stages/stage_h05_contrast.py` | — | `stage_h05_qc.json` |
 | E6 | Curvas ROC | `musepipe/stages/stage_h06_roc.py` | — | `stage_h06_qc.json` |
 | F1 | Paquete final + gate | `musepipe/report.py` | `scripts/build_report.py` | `report/run_summary.json` |

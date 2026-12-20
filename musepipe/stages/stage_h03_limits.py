@@ -587,10 +587,15 @@ def _psf_perturbation_frac(h04_qc, method=None):
     return abs(float(value)) / 100.0, "pooled_all_methods"
 
 
-def _throughput_records(rows, *, h04_qc=None, method=None):
+#: el QC de E4r, para nombrarlo en la procedencia del throughput
+QC_E4R = "stage_h04r_qc.json"
+
+
+def _throughput_records(rows, *, h04_qc=None, method=None, response_source=False):
     records = []
     psf_frac, _fuente = _psf_perturbation_frac(h04_qc, method)
-    if psf_frac is None:
+    if psf_frac is None or response_source:
+        # Con la fuente de R (E4r) el modelo de PSF no forma la linea: el error de la fila ya es T (+) q.
         psf_frac = 0.0
     for row in rows:
         row_method = _str_cell(row, ("method", "extractor", "name"))
@@ -662,9 +667,17 @@ def _group_throughput(records):
     return sorted(points, key=lambda item: item["snr"])
 
 
-def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None):
-    records = _throughput_records(rows, h04_qc=h04_qc, method=method)
-    _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
+def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None, response_source=False):
+    """El throughput de `method` al S/N `snr_target`.
+
+    Con `response_source` las filas son las de E4r (la linea con la fuente de R, cambio 5 de la re-corrida final): su
+    `throughput_err` ya es T (+) q (decision del autor, 19-12) y el termino de la PSF +-10 % de E4 no se suma.
+    """
+    records = _throughput_records(rows, h04_qc=h04_qc, method=method, response_source=response_source)
+    if response_source:
+        psf_term = "not_applicable_response_source"
+    else:
+        _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
     matched = []
     for rec in records:
         if rec["method"] != method:
@@ -1377,6 +1390,19 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
     if not throughput_rows:
         raise RuntimeError("H03 requires E4 table injection_throughput_by_method.csv.")
 
+    # Cambio 5 de la re-corrida final: los metodos de `h04r_apply_to_methods` toman el throughput de E4r (la linea
+    # con la fuente de R) y no de E4. Sin E4r, o si no paso, es un error: nunca la E4 de siempre en silencio.
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    e4r_rows = {}
+    e4r_qc = None
+    for _m in _e4r_methods(cfg):
+        e4r_rows[_m], e4r_qc = load_response_throughput(
+            stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or root), _m)
     factors = [float(value) for value in cfg.get("h03_template_width_factors", [1.0, 2.0])]
     fap_99 = float(cfg.get("h03_tail_fap_99", 0.01))
     fap_5sigma = float(cfg.get("h03_tail_fap_5sigma", ONE_SIDED_5SIGMA_FAP))
@@ -1459,13 +1485,20 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 # El throughput se interpola al S/N del propio limite, no al del umbral.
                 sigma = float(sigma_payload["matched_sigma"])
                 z_for_throughput = (max(f_medido, 0.0) + z_cl * sigma) / sigma
-            throughput_payload = interpolate_throughput(
-                throughput_rows,
-                method,
-                factor,
-                z_for_throughput,
-                h04_qc=h04_qc,
-            )
+            if method in e4r_rows:
+                throughput_payload = interpolate_throughput(
+                    e4r_rows[method], method, factor, z_for_throughput, response_source=True)
+                throughput_payload["throughput_source"] = (
+                    f"E4r ({QC_E4R}: the line with the source of R, / R of C2, E1 filter; err = T (+) q); "
+                    + throughput_payload["throughput_source"])
+            else:
+                throughput_payload = interpolate_throughput(
+                    throughput_rows,
+                    method,
+                    factor,
+                    z_for_throughput,
+                    h04_qc=h04_qc,
+                )
             if throughput_payload.get("psf_term") in ("unmeasured_for_method", "absent_in_h04_qc"):
                 open_issues.append(
                     f"{method}: the PSF +-10% term of the throughput error is {throughput_payload['psf_term']} "
@@ -1532,6 +1565,12 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
         },
         "canonical_method": canonical_method,
         "canonical_source": canonical_source,
+        "throughput_by_method_from": {
+            method: ("E4r (the line with the source of R; err = T (+) q, no PSF +-10 % term)" if method in e4r_rows
+                     else "E4 (injection_throughput_by_method.csv)")
+            for method in methods
+        },
+        "e4r_status": None if e4r_qc is None else e4r_qc.get("status"),
         "product_kind": prerequisites["product_kind"],
         "tail": {
             "estimator": tail_estimator,

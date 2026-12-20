@@ -254,6 +254,22 @@ los otros esquemas de la Tabla 3, como hoy).
 |---|---|---|
 | `x11_subtract_control_mean` | — | lista de metodos de C2-C6 (p. ej. `["aperture"]`); `[]` = nada; otro valor, un metodo desconocido o repetido es un error |
 
+## E4r: Rendimiento De Hα Con La Fuente De R (`stage_h04r_response_injection.py`, cambio 5 de la re-corrida final)
+
+Etapa opcional entre E1 y E3 (`docs/spec_E4r_codex_response_injection.md`). Necesita C2 por exposicion con la
+respuesta, D2 y E1. Inyecta una linea con la fuente de R en los controles de cada exposicion, combina con los pesos de
+C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q = R sin borron / con borron − 1 en Hα).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `h04r_apply_to_methods` | — | lista de metodos cuyo throughput E3 y G2 toman de E4r (solo `["aperture"]`); sin la clave, de E4. Sin E4r o con su `status` distinto de `pass`, E3 y G2 paran |
+| `h04r_window_A` | `[6290, 6840]` | canales donde se inyecta y se filtra |
+| `h04r_snr_grid` | `[3, 5, 10, 20]` | niveles: z × la SD del filtro sobre los controles de C2 |
+| `h04r_template_width_factors` | `[1, 2]` | FWHM de la linea y del filtro = LSF × factor (tienen que cubrir `h03_template_width_factors`) |
+| `h04r_blur_band_A` | `[6547.8, 6577.8]` | banda en que se mide q (mediana de R sin y con borron) |
+| `h04r_line_center_A` | el pico de Aperture de E1 (`peak_wave_lsf1_A`) | centro de la linea, en el eje de D2 |
+| `h04r_max_workers` | `x01_perexp_max_workers` | exposiciones en paralelo |
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y
