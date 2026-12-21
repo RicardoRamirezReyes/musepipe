@@ -19,6 +19,7 @@ from ..extraction.product import SpectrumProduct
 from ..injection import InjectionSource, create_run_clone, inject, tree_sha256
 from ..io import read_json, read_wavelength_axis, write_csv, write_json
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from ..spectral import continuum_running_median as _CONTINUUM_RUNMED, resolve_lsf_fwhm_A
 from ..stats import empirical_z, finite_values, robust_sigma, robust_sigma_axis0
 from .stage08c_look_elsewhere import empirical_fap
@@ -745,7 +746,7 @@ def resolve_h04_positions(config, paths=None):
 
     if paths is None:
         raise RuntimeError("H04 requires h04_positions_yx or stage01c_qc.json.")
-    qc = _read_optional_json(paths["stage01c_qc_json"])
+    qc = _read_optional_json(positions_qc_path(paths["stage01c_qc_json"], config))  # cambio 7
     target = _source_pos_yx(qc, "companion", "target", "object")
     star = _source_pos_yx(qc, "primary", "star")
     out = [{"label": "real", "y": float(target[0]), "x": float(target[1])}]

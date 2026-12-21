@@ -295,7 +295,7 @@ def compute_stage_h04b_products(config, paths=None) -> StageH04bProduct:
         raise PerExpInjectionError(
             f"{len(faltan)} exposiciones del plan no tienen modelo en la mezcla: {faltan[:3]}...")
 
-    star_yx, comp_yx, _shape = _positions(paths, plan)
+    star_yx, comp_yx, _shape = _positions(paths, plan, cfg)
     npix = int(plan.crop_npix)
     controles = same_radius_control_positions(
         comp_yx, star_yx, npix, npix, n_positions=int(cfg["x06b_n_controls"]))

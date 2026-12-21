@@ -2985,6 +2985,42 @@ STAGES: list[dict] = [
         ),
     ),
     dict(
+        id="C1p", slug="C1p_psf_position", title="Posición del compañero con la PSF de MUSE",
+        block="C · Extracción",
+        spec="spec_C1p_codex_psf_position.md", run_override=None,
+        what=("Vuelve a ajustar la posición del compañero, ahora con la PSF de C1 en vez de la gaussiana "
+              "de B3, sobre la MISMA imagen residual de B3 (banda del compañero menos la mediana azimutal "
+              "de la primaria), con el mismo sello de 9×9 px y el mismo fondo constante."),
+        inputs=("`stage01c_qc.json` (B3), `psf_model.json` (C1) y el cubo de B2 con el que B3 localizó"),
+        outputs=("`stages/stage_c1p_psf_position_qc.json`: una copia del QC de B3 con la posición nueva del "
+                 "compañero y el bloque `position_refinement`"),
+        downstream=("Las etapas posteriores a C1 (C1b, C2–C7, E1b, E2, E4, E4b, E4r) SOLO con "
+                    "`companion_position_from = \"psf\"`; sin el knob siguen con B3. C1 sigue con B3 siempre."),
+        exec=dict(kind="module_main", target="musepipe.stages.stage_c1p_psf_position",
+                  cost="Ligero: lee el cubo de B2 una vez (~15 s por objeto)."),
+        qc="stages/stage_c1p_psf_position_qc.json", qc_optional=True,
+        decisions=[
+            ("**Posición con la PSF de MUSE** (lista de la re-corrida, punto 1, 25-11): en los runs del paper "
+             "se mueve 0.017 px (ROXs 42B b) y 0.022 px (ROXs 12 b), ≤ 0.02 % en flujo.",
+             "spec_C1p_codex_psf_position.md"),
+            ("**Solo cambia el perfil**: el sello, el fondo y el punto de partida son los de B3 (variante P4 "
+             "del prototipo).", "spec_C1p_codex_psf_position.md"),
+        ],
+        checks=None,
+        salient=["companion.pos_yx", "companion.pos_yx_b3", "position_refinement.delta_vs_b3",
+                 "position_refinement.flux_effect_pct", "position_refinement.image.anchor"],
+        checks_md=(
+            "## Los términos de este QC, en físico\n\n"
+            "| Término | Qué es | Por qué importa |\n|---|---|---|\n"
+            "| `position_refinement.image.anchor` | B3 rehecho contra la posición de su QC. | Si no "
+            "coinciden, el QC de B3 no es de este cubo y la imagen no sería la de B3. |\n"
+            "| `position_refinement.delta_vs_b3` | Cuánto se mueve el compañero respecto de B3. | Es lo que "
+            "arrastran todas las etapas posteriores; más de `c1p_max_shift_px` para la etapa. |\n"
+            "| `position_refinement.flux_effect_pct` | Lo que ese movimiento haría al flujo (PSF fitting y "
+            "caja 3×3). | Orienta; no entra en ninguna cuenta. |\n"
+        ),
+    ),
+    dict(
         id="C1b", slug="C1b_perobs_subtract", title="Resta por exposición y combinado",
         block="C · Extracción",
         spec="docs/spec_C1b_codex_perobs_subtraction.md", run_override=None,

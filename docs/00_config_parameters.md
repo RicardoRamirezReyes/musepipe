@@ -276,6 +276,23 @@ C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q =
 | `h04r_line_center_A` | el pico de Aperture de E1 (`peak_wave_lsf1_A`) | centro de la linea, en el eje de D2 |
 | `h04r_max_workers` | `x01_perexp_max_workers` | exposiciones en paralelo |
 
+## C1p: Posicion Del Compañero Con La PSF De MUSE (`stage_c1p_psf_position.py`, cambio 7 de la re-corrida final)
+
+Etapa opcional tras C1 (`docs/spec_C1p_codex_psf_position.md`). Rehace la imagen residual de B3 con sus funciones
+(exige que B3 vuelva a dar la posicion de su QC a ≤ 1e-6 px) y ajusta ahi la PSF de C1 + fondo en el sello de B3.
+Escribe `stage_c1p_psf_position_qc.json`, una copia del QC de B3 con la posicion nueva del compañero. Usa la config
+resuelta de B3 (`stage01c_*`) para rehacer la imagen.
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `companion_position_from` | `"b3"` (sin la clave) | `"psf"`: C1b, C2–C7, E1b, E2, E4, E4b y E4r leen el documento de C1p; si falta, paran. Con `"psf"` y ademas `x01_positions_qc` o `x03_positions_qc`, paran (ambiguo). C1 lee siempre el de B3 |
+| `c1p_stamp_half_size_px` | `stage01c_centroid_stamp_half_size` (4) | semilado del sello del ajuste |
+| `c1p_background` | `"constant"` | fondo del ajuste: `"constant"` (como B3) o `"plane"` (constante + gradiente) |
+| `c1p_max_shift_px` | `0.5` | si la PSF pone al compañero mas lejos de B3, la etapa para |
+
+No se actualizan (son de B3): la astrometria (separacion y PA), los centroides cromaticos, la fuente de campo y la
+primaria; tampoco los leen distinto E3 (separacion), G4 ni el diagnostico de halo de D2 (`unsubtracted_aperture_reference`).
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y

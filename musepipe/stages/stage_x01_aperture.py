@@ -20,6 +20,7 @@ from ..extraction.aperture import (
 from ..extraction.product import SpectrumProduct
 from ..io import read_json, read_wavelength_axis, resolve_bunit, write_json
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from .stage04b_local_surface import run_stage04b, stage04b_config_from_run
 from .stage_x01_perexp import PerExposureExtractionError, extraction_mode
 
@@ -146,7 +147,8 @@ def _source_pos_yx(qc: dict, key: str) -> tuple[float, float]:
 
 
 def _load_positions(paths, cfg):
-    qc_path = Path(cfg.get("x01_positions_qc", paths["stage01c_qc_json"]))
+    # `companion_position_from` (cambio 7): "psf" lee el documento de C1p; sin la clave, el de B3 (al bit).
+    qc_path = positions_qc_path(paths["stage01c_qc_json"], cfg, explicit=cfg.get("x01_positions_qc"))
     if not qc_path.exists():
         raise FileNotFoundError(qc_path)
     qc = read_json(qc_path)

@@ -37,6 +37,7 @@ import numpy as np
 from astropy.io import fits
 
 from ..config import load_run_config
+from ..positions import positions_qc_path
 from ..extraction.optimal import fit_primary_psf_amplitudes
 from ..io import read_json, write_json
 from ..observations import resolve_observation_plan
@@ -224,7 +225,8 @@ def run_stage_e01b(run_id=None, *, project_root=None, overrides=None,
             f"{', '.join(missing[:3])}{'…' if len(missing) > 3 else ''}."
         )
 
-    positions_qc = read_json(paths["stage01c_qc_json"])
+    # `companion_position_from` (cambio 7): con "psf", la posición de C1p; sin la clave, la de B3.
+    positions_qc = read_json(positions_qc_path(paths["stage01c_qc_json"], cfg))
     with fits.open(paths["stage02_cube_fits"], memmap=True) as hdul:
         frame_shape = tuple(int(v) for v in hdul["CUBES"].data.shape[-2:])
         wave_b1 = np.asarray(hdul["WAVELENGTH"].data, dtype=np.float64)

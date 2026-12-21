@@ -172,6 +172,13 @@ STAGES: tuple[Stage, ...] = (
     Stage("B3", "B3_localize", "B", "stages/stage01c_qc.json", exec_kind="script"),
     # ===================== BLOQUE C — extracción =====================
     Stage("C1", "C1_chromatic_psf", "C", "stages/stage_e01_qc.json", exec_kind="script"),
+    # C1p vuelve a ajustar la posicion del compañero con la PSF de C1 sobre la MISMA
+    # imagen residual de B3 (cambio 7 de la re-corrida final): B3 usa una gaussiana
+    # porque corre antes de C1. Escribe una copia del QC de B3 con la posicion nueva;
+    # las etapas posteriores a C1 la leen SOLO con `companion_position_from = "psf"`
+    # (`musepipe/positions.py`). Opcional: sin el knob nadie la lee.
+    Stage("C1p", "C1p_psf_position", "C", "stages/stage_c1p_psf_position_qc.json",
+          qc_optional=True, exec_kind="module_main"),
     # C1b resta la PSF de cada exposicion y combina despues. Es opcional porque
     # solo aplica a los objetos que declaran exposiciones: un run cuyo cubo no
     # salga de una combinacion por exposiciones no puede tenerlo, y eso no es un
