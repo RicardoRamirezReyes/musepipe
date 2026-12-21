@@ -276,6 +276,19 @@ C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q =
 | `h04r_line_center_A` | el pico de Aperture de E1 (`peak_wave_lsf1_A`) | centro de la linea, en el eje de D2 |
 | `h04r_max_workers` | `x01_perexp_max_workers` | exposiciones en paralelo |
 
+## G2/G3: El Error De Hα Con T ⊕ q De E4r (cambio 9 de la re-corrida final)
+
+Sin knob propio: actua cuando el throughput del metodo canonico sale de E4r (`h04r_apply_to_methods`). Autor, 20-12:
+«q de E4r en G2 y G3» (en vez del 5 % declarado del plan). G2 deja en su QC `throughput_err_frac` (err / T de E4r, con
+err = T ⊕ q) y `halpha_flux_err_total` (`flux_fit_err` ⊕ `throughput_err_frac` × `flux_fit`); el throughput no divide a
+`flux_fit`, pero su error es el de la correccion que C2 ya hizo al dividir por R. G3 lo propaga: el L_acc de Hα (y el
+combinado, por el peso de Hα en la combinacion) lleva el error del ajuste en `err_stat_lo/hi` y el de T ⊕ q en
+`err_sys`, y el Monte Carlo de Ṁ muestrea ademas el flujo (despues de los sorteos de siempre). La variante V5 (M, R del
+config) no lleva ese termino. Sin E4r, G2 y G3 al bit. Una cota de Hα (de E3) no cambia: E3 ya lleva T ⊕ q.
+
+Medido en el espejo de la noche (sin escribir): 12 b, Hα 2254 ± 167 ⊕ 101 (q 4.5 %) = ± 195 (8.6 %); L_acc ± 8.3 %
+(estadistico) ± 5.1 % (sistematico); el 16–84 % de Ṁ, +1 % en dex. 42B b: nada (Hα es una cota).
+
 ## E3: Throughput Al Flujo Del Umbral O Del Limite (`stage_h03_limits.py`, cambio 8 de la re-corrida final)
 
 La 2.ª auditoria (H5, 25-11) encontro que el eje `input_snr` de la tabla de E4 no esta en σ del ruido: `sigma_flux` es
