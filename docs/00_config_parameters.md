@@ -276,6 +276,23 @@ C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q =
 | `h04r_line_center_A` | el pico de Aperture de E1 (`peak_wave_lsf1_A`) | centro de la linea, en el eje de D2 |
 | `h04r_max_workers` | `x01_perexp_max_workers` | exposiciones en paralelo |
 
+## E3: Throughput Al Flujo Del Umbral O Del Limite (`stage_h03_limits.py`, cambio 8 de la re-corrida final)
+
+La 2.ª auditoria (H5, 25-11) encontro que el eje `input_snr` de la tabla de E4 no esta en σ del ruido: `sigma_flux` es
+el 1 % del flujo de la inyeccion de calibracion, asi que el S/N del umbral (3.6) o del limite (4.5) cae en flujos 3–4
+veces mayores que los del umbral o del limite. Con el knob, E3 lee el throughput en el flujo inyectado, al flujo
+estadistico de cada fila (`f_stat_99`, antes de dividir por el throughput), en las unidades nativas del producto.
+`snr_for_throughput` sigue siendo el S/N del umbral o del limite; el flujo va en `throughput_source`, y el eje en el
+QC (`throughput_axis`).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `h03_throughput_axis` | `"snr"` (sin la clave) | `"injected_flux"`: E3 interpola el throughput de E4 en `injected_flux` y el de E4r en `line_flux` |
+
+Medido en los runs del paper (sin escribir): limite de 42B b (PSF fitting) 5.301 → 5.343e-18 (+0.78 %); umbral de
+12 b (PSF fitting) 3.748 → 3.802e-18 (+1.44 %); los seis esquemas, 0.0…+1.4 %. Con E4r (Aperture por exposicion)
+no cambia: su T es plano.
+
 ## C1p: Posicion Del Compañero Con La PSF De MUSE (`stage_c1p_psf_position.py`, cambio 7 de la re-corrida final)
 
 Etapa opcional tras C1 (`docs/spec_C1p_codex_psf_position.md`). Rehace la imagen residual de B3 con sus funciones
