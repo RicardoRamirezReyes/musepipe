@@ -161,7 +161,10 @@ def stage_x06_config_from_run(run_id=None, *, project_root=None, overrides=None,
     cfg.setdefault("x06_apertures", x01.get("x01_apertures"))
     cfg.setdefault("x06_annulus_bkg_px", list(x01.get("x01_annulus_bkg_px",
                                                       ANNULUS_BKG_FALLBACK_PX)))
-    cfg.setdefault("x06_n_controls", int(x01.get("x01_n_controls", 8)))
+    # El numero de controles es el de C2 (`x01_control_apertures`, 38 posiciones en los runs = 33 controles tras
+    # excluir las de menos de 25 grados del compañero). Antes se leia `x01_n_controls`, una clave que C2 no tiene y
+    # ningun run declara: siempre 8 posiciones, 7 controles (cambio 15 de la re-corrida final, 2026-12-22).
+    cfg.setdefault("x06_n_controls", int(x01.get("x01_control_apertures", 8)))
     cfg.setdefault("x06_norm_radius_px", float(cfg.get("psf_norm_radius_px", 25.0)))
     cfg.setdefault("x06_group_by", "none")
     cfg.setdefault("x06_combine", "invvar")
