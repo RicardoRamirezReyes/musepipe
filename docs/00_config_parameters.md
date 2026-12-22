@@ -202,6 +202,9 @@ controles de C2 en cada exposicion (caja de `x01_apertures`, anillo de `x01_annu
 PSF de esa exposicion en `psf_model_mixture.json`) y combina las MEDIDAS; escribe los mismos productos de C2. El
 error es empirico (controles combinados); `STAT` no se usa. Con `x01_perexp_response` divide el compañero y los
 controles por la respuesta R(λ) (cambio 3, abajo). `x01_extraction_inputs` (la E4 de siempre) se niega en este modo.
+El producto declara `EXTRMODE = per_exposure`, y su `INCUBESH` es el sha del plan de exposiciones, no el de un cubo.
+D1 lo acepta así (cambio 13): no lo compara con los cubos, lo declara en sus avisos y en `per_exposure_inputs` de su
+QC, y sigue exigiendo un solo cubo combinado a los otros cinco (referencia: `optimal_ls`; C1b, como siempre, declarado).
 
 | clave | por defecto | que hace |
 |---|---|---|
