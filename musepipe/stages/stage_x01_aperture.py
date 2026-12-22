@@ -520,7 +520,8 @@ def x01_extraction_inputs(config, paths=None) -> X01ExtractionInputs:
     cfg = dict(config)
     if extraction_mode(cfg) == "per_exposure":
         # E4 extrae sus inyecciones con esta llamada «igual que C2»; en el modo por exposición extraería del cubo
-        # combinado y mediría el rendimiento de otro espectro. Hasta la E4 nueva (cambio 5), se niega.
+        # combinado y mediría el rendimiento de otro espectro, así que se niega. E4 ya no la llama en ese modo (deja
+        # fuera a Aperture, cambio 16) y el rendimiento de Aperture es el de E4r (cambio 5).
         raise PerExposureExtractionError(
             "x01_extraction = per_exposure: C2 no extrae del cubo combinado, así que no hay una llamada "
             "«igual que C2» que copiar (la E4 de siempre mediría el rendimiento de otro espectro).")

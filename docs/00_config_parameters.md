@@ -265,7 +265,10 @@ corrige lo que el anillo se come de las alas; `value` va vacio y el valor declar
 
 ## E4r: Rendimiento De Hα Con La Fuente De R (`stage_h04r_response_injection.py`, cambio 5 de la re-corrida final)
 
-Etapa opcional entre E1 y E3 (`docs/spec_E4r_codex_response_injection.md`). Necesita C2 por exposicion con la
+Etapa opcional entre E1 y E3 (`docs/spec_E4r_codex_response_injection.md`). Con C2 por exposicion, la E4 de siempre deja fuera a Aperture
+(cambio 16): mide los otros cinco esquemas sobre el cubo, inyecta el continuo de los esquemas del cubo y declara
+`methods_skipped` en su QC (su jerarquia V4, que compara con Aperture, queda `not_applicable`); pedirle Aperture en
+`h04_methods` en ese modo es un error. El rendimiento de Aperture es el de E4r. Necesita C2 por exposicion con la
 respuesta, D2 y E1. Inyecta una linea con la fuente de R en los controles de cada exposicion, combina con los pesos de
 C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q = R sin borron / con borron − 1 en Hα).
 

@@ -36,6 +36,36 @@ DEFAULT_TEMPLATE_FACTORS = (1.0, 2.0)
 # throughput feeds G1 validation and D1 v3 exactly like the spatial methods.
 DEFAULT_METHODS = ("aperture", "optimal_ls", "optimal_psfsub", "psffit", "sgf", "lpm")
 CONTINUUM_METHODS = ("aperture", "optimal_ls", "optimal_psfsub", "psffit")
+#: Cambio 16 de la re-corrida final (22-12): con C2 por exposicion (`x01_extraction = per_exposure`) E4 no mide
+#: Aperture. Su llamada «igual que C2» (`x01_extraction_inputs`) extraeria del cubo combinado y mediria el
+#: rendimiento de otro espectro, y C2 la niega en ese modo; el rendimiento de Aperture sale de E4r
+#: (`h04r_apply_to_methods`, cambio 5). Los otros cinco esquemas, como siempre; el nivel de continuo que se inyecta
+#: sale entonces de los esquemas del cubo. Sin `per_exposure`, E4 es la de siempre, al bit.
+PER_EXPOSURE_SKIPPED_METHOD = "aperture"
+PER_EXPOSURE_SKIP_REASON = (
+    "x01_extraction = per_exposure: C2 mide Aperture en cada exposicion y lo divide por R; E4 inyecta en el cubo "
+    "combinado y mediria el rendimiento de otro espectro. El de Aperture es el de E4r (h04r_apply_to_methods).")
+
+
+def skip_per_exposure_aperture(cfg, *, declared):
+    """Quita Aperture de `h04_methods` con C2 por exposicion y lo anota en `h04_methods_skipped` (cambio 16).
+
+    `declared`: el run (o los overrides) deletrea `h04_methods`. Pedir Aperture a E4 en ese modo es un error, no se
+    quita en silencio. Sin `per_exposure`, no toca nada.
+    """
+
+    from .stage_x01_perexp import extraction_mode
+
+    if extraction_mode(cfg) != "per_exposure":
+        return cfg
+    methods = [str(m) for m in cfg.get("h04_methods", DEFAULT_METHODS)]
+    if PER_EXPOSURE_SKIPPED_METHOD in methods and declared:
+        raise ValueError(
+            f"`h04_methods` pide {PER_EXPOSURE_SKIPPED_METHOD!r} y `x01_extraction = per_exposure`: E4 no puede medir "
+            "Aperture en ese modo (cambio 16). Quitalo de `h04_methods`: su rendimiento es el de E4r.")
+    cfg["h04_methods"] = [m for m in methods if m != PER_EXPOSURE_SKIPPED_METHOD]
+    cfg["h04_methods_skipped"] = {PER_EXPOSURE_SKIPPED_METHOD: PER_EXPOSURE_SKIP_REASON}
+    return cfg
 DEFAULT_CONTINUUM_SIDEBANDS_A = ((6500.0, 6540.0), (6585.0, 6625.0))
 DEFAULT_NULL_P = 0.0455
 DEFAULT_NULL_GATE_ALPHA = 0.01
@@ -205,7 +235,9 @@ def stage_h04_config_from_run(
         cfg.update(overrides)
     cfg["run_id"] = run_config.run_id
     cfg["project_root"] = str(run_config.paths.project_root)
+    declared_methods = "h04_methods" in cfg
     cfg.setdefault("h04_methods", list(DEFAULT_METHODS))
+    skip_per_exposure_aperture(cfg, declared=declared_methods)
     cfg.setdefault("h04_snr_grid", list(DEFAULT_SNR_GRID))
     cfg.setdefault("h04_template_width_factors", list(DEFAULT_TEMPLATE_FACTORS))
     cfg.setdefault("h04_continuum_modes", ["none", "flat"])
@@ -300,7 +332,8 @@ def resolve_continuum_injection(config, paths):
         "psffit": stage_dir / "spec_psffit_object.fits",
     }
     by_method = {}
-    for method in CONTINUUM_METHODS:
+    skipped = set(config.get("h04_methods_skipped") or {})
+    for method in [m for m in CONTINUUM_METHODS if m not in skipped]:
         path = product_paths[method]
         if not path.exists():
             raise FileNotFoundError(path)
@@ -1559,7 +1592,11 @@ def _v3_monotonic(rows, methods):
     return {"status": "pass" if not failures else "fail", "failures": failures}
 
 
-def _v4_hierarchy(rows):
+def _v4_hierarchy(rows, skipped=()):
+    if PER_EXPOSURE_SKIPPED_METHOD in skipped:
+        # La jerarquia compara los demas con Aperture; si E4 no lo mide (cambio 16), no hay nada que comprobar.
+        return {"status": "not_applicable", "median_throughput": None, "failures": [],
+                "reason": f"{PER_EXPOSURE_SKIPPED_METHOD} no se mide en E4 ({PER_EXPOSURE_SKIP_REASON})"}
     med = {}
     for method in DEFAULT_METHODS:
         vals = [
@@ -1682,7 +1719,7 @@ def _qc_from_rows(config, paths, rows, methods, cases, budget, regression, conti
             reference_mode=str(config.get("h04_null_gate_reference", "injection_nulls")),
         ),
         "v3_monotonic": _v3_monotonic(rows, methods),
-        "v4_hierarchy": _v4_hierarchy(rows),
+        "v4_hierarchy": _v4_hierarchy(rows, skipped=tuple(config.get("h04_methods_skipped") or ())),
         "v5_continuum": _v5_continuum(rows, methods, continuum_info),
     }
     open_issues = []
@@ -1702,7 +1739,7 @@ def _qc_from_rows(config, paths, rows, methods, cases, budget, regression, conti
     for key, check in checks.items():
         if check.get("status") == "fail":
             open_issues.append(f"{key} failed.")
-    return {
+    qc = {
         "stage": "h04_injection_recovery",
         "spec_version": (
             SPEC_VERSION_STANDARDIZED_SNR if standardization != "none" else SPEC_VERSION
@@ -1785,6 +1822,10 @@ def _qc_from_rows(config, paths, rows, methods, cases, budget, regression, conti
         "checks": checks,
         "open_issues": open_issues,
     }
+    # Cambio 16: lo que E4 no mide y por que; solo si hay algo (sin el, el QC de siempre).
+    if config.get("h04_methods_skipped"):
+        qc["methods_skipped"] = dict(config["h04_methods_skipped"])
+    return qc
 
 
 def _blocked_product(config, paths, positions, cases, methods, budget, reason):
