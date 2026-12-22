@@ -7,11 +7,18 @@ registro: un run que nunca la tuvo la salta, y lo deja escrito en la bitácora.
 import contextlib
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.test_rerun_chain import RC, _Proc, _run_falso
+
+
+#: comando (con {run}) -> QC relativo de la etapa
+_QC_DE = {" ".join(cmd): qc for _e, cmd, qc in RC.CADENA}
 
 
 def _corre(tmp, argv):
@@ -19,6 +26,13 @@ def _corre(tmp, argv):
 
     def espia(cmd, **_k):
         vistos.append(" ".join(cmd))
+        # Desde el cambio 12 de la re-corrida final (autor, 21-12) la cadena para si una etapa no
+        # reescribe su QC: el espia lo escribe, como una etapa que termina bien.
+        qc = Path(tmp) / "runs" / "RUN_X" / _QC_DE[" ".join(cmd).replace("RUN_X", "{run}")]
+        qc.parent.mkdir(parents=True, exist_ok=True)
+        qc.write_text("{}", encoding="utf-8")
+        futuro = time.time() + 10
+        os.utime(qc, (futuro, futuro))
         return _Proc(0)
 
     with mock.patch.object(RC.subprocess, "run", side_effect=espia):
@@ -28,7 +42,9 @@ def _corre(tmp, argv):
 
 class C1bEnLaCadenaTests(unittest.TestCase):
     def test_va_despues_de_C1_y_antes_de_C3(self):
-        self.assertEqual(RC.IDS.index("C1b"), RC.IDS.index("C1") + 1)
+        # Desde el cambio 12 de la re-corrida final (autor, 21-12), C1p va entre C1 y C1b, porque C1b
+        # lee la posicion que escribe C1p: C1b va justo despues de C1p.
+        self.assertEqual(RC.IDS.index("C1b"), RC.IDS.index("C1p") + 1)
         self.assertLess(RC.IDS.index("C1b"), RC.IDS.index("C3"))
 
     def test_un_run_sin_C1b_no_la_lanza_y_lo_dice(self):

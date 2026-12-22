@@ -208,9 +208,11 @@ class LogAndExitCodeTests(unittest.TestCase):
             run_dir = _run_falso(tmp)
             with mock.patch.object(RC.subprocess, "run", return_value=_Proc(0)):
                 rc = RC.main(["--run-id", "RUN_X", "--project-root", tmp, "--solo", "C1"])
-            self.assertEqual(rc, 0)   # no es un fallo del proceso...
+            # Desde el cambio 12 de la re-corrida final (autor, 21-12): rc 0 sin QC reescrito es un
+            # fallo, la cadena para y sale con 1.
+            self.assertEqual(rc, 1)
             log = json.loads((run_dir / "logs" / "rerun_log.json").read_text(encoding="utf-8"))
-            self.assertFalse(log[0]["qc_reescrito"])   # ...pero queda registrado
+            self.assertFalse(log[0]["qc_reescrito"])   # ...y queda registrado
 
     def test_the_qc_counts_as_rewritten_only_if_its_mtime_moves(self):
         with tempfile.TemporaryDirectory() as tmp:
