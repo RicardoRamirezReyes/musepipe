@@ -975,7 +975,8 @@ def hbeta_limit(objetos, out: Path, metodo="psffit", media_ventana_A=45.0):
             # (con el limite del 99 % de G2 v4, que es de filtro adaptado, el cociente
             # sale por el lado menos restrictivo). Hasta el 2026-10-12 era el del
             # ajuste gaussiano, un 5 % menor en ROXs 12 b.
-            f_ha = float(ha["flux_direct"]) * _factor_linea(obj)[0]   # × el factor de la línea (MUSE_FACTOR_LINEA)
+            _sin_factor_linea()                       # cambio 10: sin el factor de la noche mala
+            f_ha = float(ha["flux_direct"])
             esperado = f_ha / CASO_B_HA_HB
             perfil = base + _gaussiana(w[cerca], centro, esperado * escala * 1e18, lsf)
             ax.plot(w[cerca], perfil, color="#d62728", lw=1.0,
@@ -1304,18 +1305,11 @@ def injection_throughput(objetos, out: Path):
 # Fig. mdot_mass_plane — las dos restricciones en el plano Mdot-masa
 # --------------------------------------------------------------------------
 
-def _factor_linea(obj) -> tuple[float, float]:
-    """Noche mala de ROXs 12 b (2026-12-02): el factor de la línea detectada (`MUSE_FACTOR_LINEA`, 1.0 sin ella) y la
-    pendiente a de la relación L_acc–L_Hα del run: el flujo × f, L_acc y Mdot × f^a.
-
-    El factor se declara por run (`suelo_cromosferico.factor_linea`). Sin factor para el run del objeto devuelve
-    (1.0, 1.0) sin leer la pendiente de la config, y las figuras quedan como sin la variable, bit a bit."""
+def _sin_factor_linea() -> None:
+    """Cambio 10 de la re-corrida final: `MUSE_FACTOR_LINEA` (la corrección de la noche mala de ROXs 12 b, 2026-12-02)
+    ya no existe; la lleva la cadena. Con la variable puesta, error (`suelo_cromosferico.sin_factor_linea`)."""
     from scripts import suelo_cromosferico as sc
-    run = getattr(obj, "run_id", None)
-    f = sc.factor_linea(run) if run else 1.0
-    if f == 1.0:
-        return 1.0, 1.0
-    return f, float(obj.config["h03_lacc_lha_a"])
+    sc.sin_factor_linea()
 
 
 def _mdot_de_este_trabajo(obj: Objeto) -> dict:
@@ -1341,10 +1335,8 @@ def _mdot_de_este_trabajo(obj: Objeto) -> dict:
         if fila:
             lo = _o_nan(fila["err_stat_lo"])
             hi = _o_nan(fila["err_stat_hi"])
-        f, a = _factor_linea(obj)            # la corrección de la noche mala (1.0 sin la variable)
-        k = f ** a
-        return {"masa_mjup": masa_mjup, "mdot": float(mdot) * k, "limite": False,
-                "lo": None if lo is None else lo * k, "hi": None if hi is None else hi * k}
+        _sin_factor_linea()                  # cambio 10: el Mdot de G3, sin el factor de la noche mala
+        return {"masa_mjup": masa_mjup, "mdot": float(mdot), "limite": False, "lo": lo, "hi": hi}
 
     # Sin medida: el limite superior de E3 en el metodo canonico de D2, en la
     # fila `method` (no `combined_final`, que agrega los seis). Se cita la
@@ -1669,9 +1661,9 @@ def _entrada_extincion(obj: Objeto) -> dict:
         det = next(r for r in obj.filas("halpha_detection_by_method.csv")
                    if r["method"] == canonico)
         f_g3, fuente = flujo_halpha_de_g3(obj, linea)
-        f, _a = _factor_linea(obj)           # noche mala de ROXs 12 b: el flujo de la línea × f (mdot_pub ya lleva f^a)
-        return {"phys": phys, "f_obs": f_g3 * escala * f, "f_obs_fuente": fuente,
-                "f_mf": float(det["matched_flux"]) * escala * f,
+        _sin_factor_linea()                  # cambio 10: el flujo de la cadena, sin el factor de la noche mala
+        return {"phys": phys, "f_obs": f_g3 * escala, "f_obs_fuente": fuente,
+                "f_mf": float(det["matched_flux"]) * escala,
                 "mdot_pub": float(mdot_pub), "limite": False, "tol": 0.05}
     fila = next(L for L in h03["limits"] if L["method"] == canonico)
     f_lim = float(fila["f_lim_observed"])

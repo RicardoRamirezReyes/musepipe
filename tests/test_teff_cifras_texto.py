@@ -259,6 +259,7 @@ CADENAS_SIN_PESO = vp.CADENAS_SIN_PESO
 
 
 @pytest.mark.external_data
+@unittest.skip("las cifras del paper de hoy llevan MUSE_FACTOR_LINEA, que ya no existe (cambio 10 de la re-corrida final): se rehacen con la re-corrida y esta clase se reescribe contra el paper nuevo (autor, 21-12)")
 class CadenasRealesTests(unittest.TestCase):
     """Las 167 cadenas c0 + 22 que no leen MUSE contra el texto del paper (2026-10-26); desde el 2026-12-14, la
     versión del paper con las decisiones tomadas: con el peso y, para las cifras entre paréntesis, sin él."""
@@ -272,9 +273,8 @@ class CadenasRealesTests(unittest.TestCase):
         cls.raiz_antes = tb.ROOT
         tb.fija_raiz(cls.raiz)
         cls.K, cls.K0 = tc.Cadenas(CADENAS), tc.Cadenas(CADENAS_SIN_PESO)
-        with vp.factor_linea():
-            cls.calc = tc.Calculo(cls.K, cls.raiz)
-            cls.calc.c["sin_peso"] = tc.Calculo(cls.K0, cls.raiz).c
+        cls.calc = tc.Calculo(cls.K, cls.raiz)
+        cls.calc.c["sin_peso"] = tc.Calculo(cls.K0, cls.raiz).c
         cls.tex = vp.TEX.read_text()
         cls.res = tc.evalua(cls.calc.c, tc.cifras(), cls.tex)
 
