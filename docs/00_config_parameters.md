@@ -326,6 +326,15 @@ resuelta de B3 (`stage01c_*`) para rehacer la imagen.
 No se actualizan (son de B3): la astrometria (separacion y PA), los centroides cromaticos, la fuente de campo y la
 primaria; tampoco los leen distinto E3 (separacion), G4 ni el diagnostico de halo de D2 (`unsubtracted_aperture_reference`).
 
+## G1: La Covarianza Con Los Controles Del Metodo Canonico (`scripts/run_g1.py`, cambio 14 de la re-corrida final)
+
+Sin knob propio. G1 saca la covarianza espectral (`g1_channel_covariance.npz`, la que lee G3 en
+`musepipe/models/observed.py`) de los controles del metodo canonico: `x11_canonical_method`, o `canonical_method`, del
+config del run (el mismo orden que D2; G1 corre antes que D1 y D2 y no puede leer el QC de D2). Sin ninguna de las dos,
+`psffit`, como siempre. Los ficheros son los de D1 (`spec_<metodo>_controls.npz`). El QC declara
+`covariance.controls_method`, `covariance.controls_method_source` e `inputs.controls`. Medido el 2026-12-21: n_eff/n
+0.729 (12 b) y 0.687 (42B b) con psffit, 0.740 y 0.697 con Aperture del cubo, 0.734 y 0.704 con Aperture por exposicion.
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y
