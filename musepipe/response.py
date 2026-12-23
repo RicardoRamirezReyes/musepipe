@@ -31,6 +31,14 @@ Prototipo que esto reproduce (``tests/test_x01_perexp_respuesta.py``): ``~/muse_
 primaria es el del cubo combinado (la fuente cae donde caería el compañero si la exposición está algo desalineada);
 el ángulo del borrón es el de las posiciones de B3; el relleno de la convolución es de 128 px.
 
+Dónde está la primaria del combinado (cambio 18, 23-12; ``x01_perexp_response_center``). La estrella y el compañero
+derivan juntos con λ (0.1–0.5 px, atmosférico), así que la fuente cae sobre el compañero solo si el centro de la
+estrella y la posición del compañero se miden en la MISMA banda y con el MISMO método. ``"centroid"`` (sin la clave, lo
+del prototipo) usa el centroide de disco en ``CENTROID_BANDS_A`` y la posición de C1p sale de un ajuste de PSF en
+8800–9350 Å: en los dos runs finales la fuente quedaba a ~0.3 px del compañero en x. ``"companion_fit"``
+(``fitted_primary_center``) ajusta la estrella como C1p al compañero. Medido en ``~/muse_sesion_20261223/arreglo_r`` y
+``falsos_posicion`` (falsos a separación conocida: el ajuste los coloca a ≤ 0.03 px; el centroide, a ~0.2 px).
+
 Dos propiedades del método, medidas (19-12) y que se conservan porque son las del prototipo:
 
 * la norma suma todo lo que hay dentro de ``norm_radius_px``, sin restar pedestal: los cubos vienen con el cielo
@@ -66,6 +74,10 @@ COMPANION_CLEARANCE_PX = 8.0
 FIELD_SOURCE_RADIUS_PX = 5.0
 #: Canales de la imagen mediana en que se mide el centroide de la primaria del combinado (`BANDAS_USADAS`).
 CENTROID_BANDS_A = ((6300.0, 9350.0),)
+#: De dónde sale el centro de la primaria del combinado (``x01_perexp_response_center``, cambio 18).
+CENTER_METHODS = ("centroid", "companion_fit")
+#: El ajuste de la primaria no puede irse más lejos que esto de la posición de B3 (0.34 y 0.41 px en los runs finales).
+CENTER_MAX_SHIFT_PX = 1.0
 #: Relleno de ceros de la convolución con el borrón (`etapa1_borron.py`, `NPAD`).
 BLUR_NPAD = 128
 #: Canales por bloque al limpiar y convolucionar (los del prototipo; el resultado no depende de él más que en el
@@ -237,31 +249,77 @@ class PrimaryReference:
         }
 
 
-def primary_reference(stamps, wave_A, star_yx, center_int_yx, norm_radius_px, *, bands_A=CENTROID_BANDS_A):
+def fitted_primary_center(stamps, wave_A, star_yx, center_int_yx, model_doc, *, band_A, stamp_half_size,
+                          background, bad_windows_A=()):
+    """El centro de la primaria del combinado medido como C1p mide al compañero (cambio 18).
+
+    Colapsa el recorte limpio en ``band_A`` (la del compañero, con ``collapse_band`` de B3) y ajusta la PSF de C1 en un
+    sello del mismo tamaño y con el mismo fondo (``fit_psf_position``). Devuelve el centro ``(y, x)`` en el marco de
+    ``center_int_yx`` y lo que el QC dice de él.
+    """
+
+    from .stages.stage01c_localize import collapse_band
+    from .stages.stage_c1p_psf_position import fit_psf_position, psf_template
+
+    stamps = np.asarray(stamps, dtype=np.float64)
+    h = (stamps.shape[1] - 1) // 2
+    ic = np.asarray(center_int_yx, dtype=np.float64)
+    c_st = np.asarray(star_yx, dtype=np.float64) - ic + h
+    band = [float(v) for v in band_A]
+    try:
+        img = collapse_band(stamps, np.asarray(wave_A, dtype=np.float64), band, bad_windows_A=bad_windows_A)
+        fit = fit_psf_position(img, c_st, psf_template(model_doc, band), stamp_half_size=int(stamp_half_size),
+                               background=str(background))
+    except RuntimeError as exc:
+        raise ResponseError(f"no se puede ajustar la primaria del combinado en {band} Å: {exc}") from exc
+    c = np.array([fit["y"], fit["x"]])
+    if not (fit["success"] and np.all(np.isfinite([*c, fit["ey"], fit["ex"]]))):
+        raise ResponseError(f"el ajuste de la primaria del combinado no converge o no da errores finitos: {fit}")
+    d = float(np.hypot(*(c - c_st)))
+    if not d <= CENTER_MAX_SHIFT_PX:
+        raise ResponseError(f"el ajuste pone la primaria a {d:.3f} px de la de B3 (> {CENTER_MAX_SHIFT_PX:g}).")
+    info = {
+        "band_A": band,
+        "profile": "psf_c1",
+        "stamp_half_size_px": int(stamp_half_size),
+        "background": str(background),
+        "ey_px": float(fit["ey"]),
+        "ex_px": float(fit["ex"]),
+        "distance_to_b3_px": d,
+    }
+    return ic + (c - h), info
+
+
+def primary_reference(stamps, wave_A, star_yx, center_int_yx, norm_radius_px, *, bands_A=CENTROID_BANDS_A,
+                      center_yx=None):
     """Centroide y norma de la primaria del combinado (``prepara`` del prototipo).
 
     ``stamps`` es el recorte limpio (``clean_primary_stamps``) alrededor de ``center_int_yx``; ``star_yx`` la posición
     de B3 en el mismo marco. El centroide se itera desde la de B3 sobre la mediana de los canales de ``bands_A``.
+    Con ``center_yx`` (``fitted_primary_center``, en el marco de ``star_yx``) el centro es ese y ``bands_A`` no se usa.
     """
 
     stamps = np.asarray(stamps, dtype=np.float64)
     nz, n, _ = stamps.shape
     h = (n - 1) // 2
-    wave_A = np.asarray(wave_A, dtype=np.float64)
-    usados = np.zeros(nz, dtype=bool)
-    for lo, hi in bands_A:
-        usados |= (wave_A >= float(lo)) & (wave_A <= float(hi))
-    if not usados.any():
-        raise ResponseError(f"ningún canal en {list(bands_A)} para el centroide de la primaria.")
-    star = np.asarray(star_yx, dtype=np.float64)
     ic = np.asarray(center_int_yx, dtype=np.float64)
-    c_st = star - ic + h
-    img = np.median(stamps[usados], axis=0)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        cA = centroid(img, c_st)
-    if not np.all(np.isfinite(cA)):
-        raise ResponseError("sin luz positiva alrededor de la primaria del combinado: no hay centroide.")
-    frac0 = (star + (cA - c_st)) - ic
+    if center_yx is None:
+        wave_A = np.asarray(wave_A, dtype=np.float64)
+        usados = np.zeros(nz, dtype=bool)
+        for lo, hi in bands_A:
+            usados |= (wave_A >= float(lo)) & (wave_A <= float(hi))
+        if not usados.any():
+            raise ResponseError(f"ningún canal en {list(bands_A)} para el centroide de la primaria.")
+        star = np.asarray(star_yx, dtype=np.float64)
+        c_st = star - ic + h
+        img = np.median(stamps[usados], axis=0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            cA = centroid(img, c_st)
+        if not np.all(np.isfinite(cA)):
+            raise ResponseError("sin luz positiva alrededor de la primaria del combinado: no hay centroide.")
+        frac0 = (star + (cA - c_st)) - ic
+    else:
+        frac0 = np.asarray(center_yx, dtype=np.float64) - ic
     yy, xx = np.indices((n, n), dtype=float)
     r = np.hypot(yy - (h + frac0[0]), xx - (h + frac0[1]))
     norm = stamps[:, r <= float(norm_radius_px)].sum(axis=1)
@@ -347,6 +405,8 @@ def band_medians(wave_A, values, bands_A=SUMMARY_BANDS_A):
 
 __all__ = [
     "BLUR_NPAD",
+    "CENTER_MAX_SHIFT_PX",
+    "CENTER_METHODS",
     "CENTROID_BANDS_A",
     "COMPANION_CLEARANCE_PX",
     "FIELD_SOURCE_RADIUS_PX",
@@ -360,6 +420,7 @@ __all__ = [
     "band_medians",
     "clean_primary_stamps",
     "field_source_offset",
+    "fitted_primary_center",
     "median_over_controls",
     "primary_reference",
     "sanitize_response",

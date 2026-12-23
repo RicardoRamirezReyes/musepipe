@@ -545,6 +545,41 @@ def response_enabled(cfg) -> bool:
     return v
 
 
+def response_center_method(cfg) -> str:
+    """``x01_perexp_response_center``: ``"centroid"`` (sin la clave) o ``"companion_fit"`` (cambio 18)."""
+
+    from .. import response as RS
+
+    v = cfg.get("x01_perexp_response_center")
+    if v is None:
+        return "centroid"
+    if v not in RS.CENTER_METHODS:
+        raise PerExposureExtractionError(
+            f"`x01_perexp_response_center` es {' o '.join(map(repr, RS.CENTER_METHODS))}, no {v!r}.")
+    return str(v)
+
+
+def _companion_fit_settings(positions_qc, psf_path):
+    """Cómo ajustó C1p al compañero (banda, sello, fondo), para ajustar igual a la primaria.
+
+    Para si la posición del compañero no es la de C1p, o si C1p usó otro modelo de PSF que el de hoy: el centro de la
+    estrella y la posición del compañero no saldrían del mismo ajuste, que es lo que este modo promete.
+    """
+
+    ref = (positions_qc or {}).get("position_refinement")
+    if not isinstance(ref, dict):
+        raise PerExposureExtractionError(
+            "`x01_perexp_response_center` = 'companion_fit' necesita la posición de C1p "
+            "(`companion_position_from` = 'psf'): la del documento leído no sale de un ajuste de PSF.")
+    sha = (ref.get("inputs") or {}).get("psf_model_sha256")
+    if sha != sha256_file(psf_path):
+        raise PerExposureExtractionError(
+            f"C1p ajustó al compañero con otro `psf_model.json` que el de hoy ({psf_path}): corre C1p otra vez.")
+    return {"band_A": [float(v) for v in ref["image"]["band_A"]],
+            "stamp_half_size": int(ref["fit"]["stamp_half_size_px"]),
+            "background": str(ref["fit"]["background"])}
+
+
 @dataclass(frozen=True)
 class ResponsePreparation:
     """Lo que la respuesta necesita antes de recorrer las exposiciones (``prepare_response``)."""
@@ -584,6 +619,7 @@ def prepare_response(cfg, paths, plan, geo, exposures, positions_qc, wave_chain,
     from ..io import read_wavelength_axis
     from .stage_e01_psf import binary_offset_px
 
+    centro = response_center_method(cfg)
     stage_dir = paths["paths"].stage_dir
     ref_cfg = cfg.get("x01_perexp_response_source_spectrum")
     if not ref_cfg:
@@ -638,8 +674,18 @@ def prepare_response(cfg, paths, plan, geo, exposures, positions_qc, wave_chain,
     psf_path = Path(paths["psf_model_json"])
     if not psf_path.exists():
         raise PerExposureExtractionError(f"falta {psf_path}: su `norm_radius_px` es el radio de la norma.")
-    norm_r = float(read_json(psf_path)["norm_radius_px"])
-    ref = RS.primary_reference(stamps, wave_c, star_chain, ic, norm_r)
+    psf_doc = read_json(psf_path)
+    norm_r = float(psf_doc["norm_radius_px"])
+    if centro == "companion_fit":
+        # Cambio 18: la primaria, en la banda y con el ajuste con que C1p midió al compañero.
+        c_fit, centro_info = RS.fitted_primary_center(
+            stamps, wave_c, star_chain, ic, psf_doc, bad_windows_A=cfg.get("stage01c_bad_windows_A", []),
+            **_companion_fit_settings(positions_qc, psf_path))
+        ref = RS.primary_reference(stamps, wave_c, star_chain, ic, norm_r, center_yx=c_fit)
+        centro_qc = {"center": {"method": centro, **centro_info}}
+    else:
+        ref = RS.primary_reference(stamps, wave_c, star_chain, ic, norm_r)
+        centro_qc = {"centroid_bands_A": [[float(a), float(b)] for a, b in RS.CENTROID_BANDS_A]}
     del stamps
 
     # El borrón de cada exposición (cambio 2).
@@ -664,7 +710,7 @@ def prepare_response(cfg, paths, plan, geo, exposures, positions_qc, wave_chain,
             "psf_model": str(psf_path),
             "psf_model_sha256": sha256_file(psf_path),
             "max_abs_dwave_A": dw_c,
-            "centroid_bands_A": [[float(a), float(b)] for a, b in RS.CENTROID_BANDS_A],
+            **centro_qc,
             **ref.as_qc(),
         },
         "companion_primary_separation_px": sep,
@@ -974,6 +1020,7 @@ __all__ = [
     "measure_with_source",
     "normalise",
     "prepare_response",
+    "response_center_method",
     "response_enabled",
     "response_for_exposure",
     "RESPONSE_PRODUCT",

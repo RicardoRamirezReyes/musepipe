@@ -232,6 +232,7 @@ combinado es un error.
 |---|---|---|
 | `x01_perexp_response` | `false` | `true` divide por R; otro valor que no sea booleano es un error |
 | `x01_perexp_response_source_spectrum` | — | espectro de PSF fitting (`spec_psffit_object.fits`) del que sale el brillo S del compañero (flux/apcorr, mediana corrida de 81 canales, suelo del 5 % de su mediana en 8400–8900 Å); obligatorio con la respuesta (C4 corre despues de C2), con su sha en el QC |
+| `x01_perexp_response_center` | `"centroid"` (sin la clave) | de donde sale el centro de la primaria del combinado que coloca la fuente (cambio 18, 23-12). `"centroid"`: centroide de disco en 6300–9350 Å. `"companion_fit"`: la banda, el sello y el ajuste de PSF con que C1p midio al compañero; pide `companion_position_from = "psf"` y el mismo `psf_model.json` que uso C1p. Con `"centroid"` la fuente cae a ~0.3 px del compañero en los dos runs finales del 19-12. E4r lee la misma clave |
 | `x01_perexp_blur_band_A` | `[8400, 8900]` | banda en que se mide el borron de cada exposicion |
 | `x01_perexp_blur_fwhm_max_px` | `2.0` | por encima de este FWHM del borron (o sin ajuste) la exposicion toma la mediana de su noche |
 
