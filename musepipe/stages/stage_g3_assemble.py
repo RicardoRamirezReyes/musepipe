@@ -51,13 +51,20 @@ NC_ON_SYSTEMATICS = {"spectral_type", "spt_templates", "spt_indices", "teff",
 def _accretion_keys(accretion_qc, rows):
     """Lo que la rodaja de acrecion publica y el QC final tiene que conservar."""
     mdot = next((r for r in rows if r.get("property") == "mdot"), None)
-    return {"combined_accretion": accretion_qc.get("combined_accretion"),
+    keys = {"combined_accretion": accretion_qc.get("combined_accretion"),
             "mdot_p50_msun_yr": (float(mdot["value"]) if mdot and mdot.get("value") not in ("", None)
                                  else accretion_qc.get("mdot_p50_msun_yr")),
             "mdot_label": mdot.get("label") if mdot else None,
             "mdot_mr_source": accretion_qc.get("mdot_mr_source"),
             # De donde sale el flujo de Halpha: E3 (limite superior al 99 %) o G2.
             "halpha_flux_source": accretion_qc.get("halpha_flux_source")}
+    # Cambio 17 (2026-12-22): el error del flujo de Halpha que la rodaja propago a L_acc y a Mdot (cambio 9, solo
+    # con E4r). La rodaja lo declara en su QC y este paso lo sobrescribe: sin copiarlo, la tabla llevaba el error y el
+    # QC final no decia de donde salia (cadena final de ROXs 12 b, comprobacion V1i). Solo si la rodaja lo publica:
+    # sin E4r, el QC final es el de siempre.
+    if "halpha_flux_error_propagated" in accretion_qc:
+        keys["halpha_flux_error_propagated"] = accretion_qc["halpha_flux_error_propagated"]
+    return keys
 
 
 def _relabel_systematics_limited(rows, *, reason, citation, mdot_lit, mr_cite="literature"):
