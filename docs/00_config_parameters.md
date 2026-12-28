@@ -339,6 +339,19 @@ config del run (el mismo orden que D2; G1 corre antes que D1 y D2 y no puede lee
 `covariance.controls_method`, `covariance.controls_method_source` e `inputs.controls`. Medido el 2026-12-21: n_eff/n
 0.729 (12 b) y 0.687 (42B b) con psffit, 0.740 y 0.697 con Aperture del cubo, 0.734 y 0.704 con Aperture por exposicion.
 
+## G3: El Modelo En Los Mismos Canales Que El Dato (`musepipe/models/observed.py`, cambio 19 de la re-corrida final)
+
+| Parametro | Valor por defecto | Que hace |
+|---|---|---|
+| `g3_binned_model` | `"bin_edges"` (sin la clave) | como se lleva la plantilla a los bins del ajuste binado de G3 (la puerta de bondad, `g3_gof_bin_channels`, y la calibracion de su umbral). `"bin_edges"`: la plantilla se promedia sobre bins cuyos bordes son los puntos medios entre los centros de los bins que quedan; junto a un hueco (banda telurica, bin caido) o en un bin con canales enmascarados (una ventana de linea) el modelo y el dato no cubren los mismos canales. `"same_channels"`: la plantilla se prepara en la rejilla de canales y se promedia, en cada bin, sobre los canales cuya media es el dato. Otro valor es un error |
+
+El dato binado no cambia, ni el ajuste canal a canal (el que da el tipo), ni el ajuste de atmosferas (`fit_grid_3d`, que
+sigue con la receta de siempre). Con la clave el QC de la etapa lleva `binned_model` y la calibracion `model_binning`;
+sin ella, el QC de siempre. Medido el 2026-12-27 fuera de los runs (`~/muse_sesion_20261227/bondad_mismos_canales/`,
+regla sellada): una plantilla binada como un dato y comparada consigo misma da chi2 = 0 solo con `"same_channels"`; en
+ROXs 12 b la plantilla M8 pasa de chi2_nu 3.77 (umbral 3.25, no pasa) a 2.09 (umbral 2.62, pasa); en ROXs 42B b, de 3.88
+(2.24) a 3.30 (2.09), no pasa. Los runs finales del 23-12 no llevan la clave.
+
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 
 Claves consumidas por `musepipe.halosub` y las etapas C5 (`stage_x04_sgf`) y
