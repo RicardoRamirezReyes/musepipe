@@ -276,7 +276,8 @@ class CadenasTests(unittest.TestCase):
             d.update(extra)
             return d
         with tempfile.TemporaryDirectory() as tmp:
-            for i, d in enumerate((corrida("drift", 1.8, 2702.0, 1.47), corrida("btsettl", None, 2719.0, 0.48),
+            for i, d in enumerate((corrida("drift", 1.8, 2702.0, 1.47, rejilla_a_aire=True),
+                                   corrida("btsettl", None, 2719.0, 0.48),
                                    corrida("btsettl", 1.8, 2589.0, 1.41), corrida("btsettl", 3.0, 2671.0, 0.75),
                                    corrida("btsettl", 1.8, 9999.0, 9.9, datos="muse"),
                                    corrida("ames_cond", None, 9999.0, 9.9))):

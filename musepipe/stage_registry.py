@@ -143,9 +143,11 @@ STAGES: tuple[Stage, ...] = (
               "python -m musepipe.qc.cube_qc m1m2-sky "
               "--sky-spectrum {sky_spectra} "
               "--qc-output {stage_dir}/stage00q_qc.json",
-              # M3 (flujo absoluto vs Gaia RP).
+              # M3 (flujo absoluto vs Gaia RP). `{m3_cube}` es `m3_cube` del run si
+              # lo declara y si no `{cube}`: la curva de crecimiento de la primaria
+              # necesita ~3" de radio y el cubo de 200 px solo deja 2" (2026-11-09).
               "python -m musepipe.qc.cube_qc m3-flux --run-id {run_id} "
-              "--cube {cube} --aperture-correction growth_curve "
+              "--cube {m3_cube} --aperture-correction growth_curve "
               "--truncation-correction "
               "--qc-output {stage_dir}/stage00q_qc.json",
               # M4 (estadistica de cielo + diagnostico radial) y M5 (factores STAT).
@@ -170,6 +172,13 @@ STAGES: tuple[Stage, ...] = (
     Stage("B3", "B3_localize", "B", "stages/stage01c_qc.json", exec_kind="script"),
     # ===================== BLOQUE C — extracción =====================
     Stage("C1", "C1_chromatic_psf", "C", "stages/stage_e01_qc.json", exec_kind="script"),
+    # C1p vuelve a ajustar la posicion del compañero con la PSF de C1 sobre la MISMA
+    # imagen residual de B3 (cambio 7 de la re-corrida final): B3 usa una gaussiana
+    # porque corre antes de C1. Escribe una copia del QC de B3 con la posicion nueva;
+    # las etapas posteriores a C1 la leen SOLO con `companion_position_from = "psf"`
+    # (`musepipe/positions.py`). Opcional: sin el knob nadie la lee.
+    Stage("C1p", "C1p_psf_position", "C", "stages/stage_c1p_psf_position_qc.json",
+          qc_optional=True, exec_kind="module_main"),
     # C1b resta la PSF de cada exposicion y combina despues. Es opcional porque
     # solo aplica a los objetos que declaran exposiciones: un run cuyo cubo no
     # salga de una combinacion por exposiciones no puede tenerlo, y eso no es un
@@ -206,6 +215,14 @@ STAGES: tuple[Stage, ...] = (
     # familia de bugs recurrente de este repo-. Opcional por el mismo motivo que
     # C7: solo aplica a objetos que declaran exposiciones.
     Stage("E4b", "E4b_perexp_injection", "E", "stages/stage_h04b_qc.json",
+          qc_optional=True, exec_kind="module_main"),
+    # E4r mide el throughput de la linea con la MISMA fuente que R (la primaria de
+    # cada exposicion ⊗ su borron) sobre C2 por exposicion (cambio 5 de la
+    # re-corrida final, decision 2 del autor). Corre despues de D2 y E1 (usa su
+    # filtro) y antes de E3. E3 y G2 la leen SOLO para los metodos de
+    # `h04r_apply_to_methods`, que es explicito y va al QC de E3; sin el knob,
+    # siguen con E4. Opcional: solo existe si C2 corrio por exposicion con R.
+    Stage("E4r", "E4r_response_injection", "E", "stages/stage_h04r_qc.json",
           qc_optional=True, exec_kind="module_main"),
     Stage("E5", "E5_contrast_curves", "E", "stages/stage_h05_qc.json",
           qc_optional=True, exec_kind="module_main"),

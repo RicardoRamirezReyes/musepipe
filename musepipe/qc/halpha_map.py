@@ -449,7 +449,8 @@ def run_phase(args: argparse.Namespace) -> int:
 
     qc_path = Path(args.qc_output)
     qc_path.parent.mkdir(parents=True, exist_ok=True)
-    qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    from musepipe.io import write_json
+    write_json(qc_path, qc, indent=2, trailing_newline=True)
     print(
         f"S1 {cube_path.name}: sigma_median={metrics['sigma_median_A']:.3f} A "
         f"(n_fit={metrics['n_fit']}), a_struct={metrics['a_structure_significance']:.1f}x "

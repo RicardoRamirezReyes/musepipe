@@ -16,7 +16,7 @@ import numpy as np
 from astropy.io import fits
 
 from ..config import load_run_config
-from ..io import load_calibrated_controls
+from ..io import load_calibrated_controls, write_json
 from ..lines import measure_catalog
 from ..paths import RunPaths
 from ..spectral import resolve_lsf_fwhm_A
@@ -26,10 +26,12 @@ from ..telluric_lines import AO_LASER_WINDOW_A, TELLURIC_BANDS, telluric_mask
 TABLE_FIELDS = [
     "name", "rest_A", "family", "kind", "status", "label",
     "continuum_density", "continuum_density_err",
-    "flux_direct", "flux_direct_err", "flux_fit", "flux_fit_err",
+    "flux_direct", "flux_direct_err", "flux_fit", "flux_fit_err", "flux_fit_sigma_emp",
     "ew_A", "ew_err_A", "centroid_A", "centroid_err_A",
     "fwhm_obs_A", "fwhm_intrinsic_A", "fwhm_intrinsic_err_A", "asymmetry",
     "rv_kms", "rv_err_kms", "z_score", "flux_upper_limit_5sigma",
+    # auditoria del 2026-11-18: el centro y la velocidad son los del ajuste; el primer momento, aparte
+    "rv_source", "centroid_moment_A", "centroid_moment_err_A", "rv_moment_kms", "rv_moment_err_kms",
     # La escala empirica viaja en la tabla, no solo en el QC: `sigma_inflation`
     # por linea y por metodo es la metrica de salud que deja ver un salto entre
     # reducciones o entre metodos que no se explique por el procedimiento.
@@ -104,9 +106,13 @@ def _load_spectrum(path):
         wave = np.asarray(sp["wave_A"], float)
         flux = np.asarray(sp["flux"], float)
         cols = sp.columns.names
-        ferr = np.asarray(sp["flux_err_total"] if "flux_err_total" in cols else sp["flux_err"], float)
+        # El peso de las medidas de línea es el error estadístico (`flux_err_stat`), como en E1/E3: el término
+        # multiplicativo de la PSF de `flux_err_total` también cae sobre la propia línea y no es ruido (auditoría
+        # del 2026-11-18). Un espectro que no viene de D2 no lo tiene y usa `flux_err`.
+        error_column = "flux_err_stat" if "flux_err_stat" in cols else "flux_err"
+        ferr = np.asarray(sp[error_column], float)
         flags = np.asarray(sp["flags"], int) if "flags" in cols else np.zeros(wave.size, int)
-    return wave, flux, ferr, flags
+    return wave, flux, ferr, flags, error_column
 
 
 #: cuanto puede separarse el knob declarado de la medida de A4/M2 antes de que G2
@@ -305,7 +311,7 @@ def compute_stage_g2(cfg, paths):
     g1 = _read_optional(paths["stage_g1_qc_json"]) or {}
     h01 = _read_optional(paths["stage_h01_qc_json"]) or {}
 
-    wave, flux, ferr, flags = _load_spectrum(paths["spectrum_fits"])
+    wave, flux, ferr, flags, error_column = _load_spectrum(paths["spectrum_fits"])
     lsf_fwhm, lsf_source, lsf_issue = _resolve_lsf(cfg, qc00)
     catalog = cfg.get("g2_line_catalog", default_accretion_lines())
     vsys = float(cfg.get("h03_rv_sys_kms", cfg.get("h01_rv_sys_kms", 0.0)))
@@ -404,7 +410,8 @@ def compute_stage_g2(cfg, paths):
     qc = {
         "stage": "g2_measure_lines", "run_id": str(cfg["run_id"]), "provisional": True,
         "rule": "spec_G2_v4",
-        "input_spectrum": {"file": str(paths["spectrum_fits"].name), "method": canonical},
+        "input_spectrum": {"file": str(paths["spectrum_fits"].name), "method": canonical,
+                           "error_column": error_column},
         "lsf_source": lsf_source, "lsf_fwhm_A": lsf_fwhm,
         "covariance_used": "none",  # per-line MC used independent errors in this provisional run
         # --- escala empirica: el diagnostico, no solo el criterio ---
@@ -423,12 +430,81 @@ def compute_stage_g2(cfg, paths):
         "halpha_reconciliation_v3": v3,
         "open_issues": open_issues,
     }
+    # Cambio 9 de la re-corrida final (autor, 20-12: «q de E4r en G2 y G3»): con E4r, el error del throughput
+    # (T (+) q: el borron medido en el rojo y supuesto igual en Halpha) va en cuadratura con el del flujo de Halpha.
+    # Sin E4r, el QC no cambia.
+    t_err_frac, t_err_source = _resolve_throughput_err(cfg, paths, canonical)
+    if t_err_frac is not None:
+        qc["throughput_err_frac"] = t_err_frac
+        qc["throughput_err_source"] = t_err_source
+        qc["halpha_flux_err_total"] = halpha_flux_err_total(ha, t_err_frac, t_err_source)
     return measurements, qc
+
+
+def halpha_flux_err_total(ha, throughput_err_frac, source):
+    """El error total del flujo de Halpha del ajuste: el del ajuste (+) el relativo del throughput × el flujo.
+
+    El throughput NO divide a `flux_fit` (solo a las cotas), pero su error es el de la correccion que C2 ya hizo
+    al dividir por R: entra igual en el flujo detectado. Sin Halpha o sin un `flux_fit` finito, `None` en los
+    numeros y el motivo.
+    """
+    out = {"throughput_err_frac": float(throughput_err_frac), "throughput_err_source": source,
+           "rule": "flux_fit_err (+) throughput_err_frac * |flux_fit| (cambio 9; autor 20-12: q de E4r en G2 y G3)"}
+    flux = float(getattr(ha, "flux_fit", np.nan)) if ha is not None else np.nan
+    err = float(getattr(ha, "flux_fit_err", np.nan)) if ha is not None else np.nan
+    if not (np.isfinite(flux) and np.isfinite(err)):
+        out.update(status=None if ha is None else ha.status, flux_fit=None, flux_fit_err=None, flux_fit_err_sys=None,
+                   flux_fit_err_total=None, reason="no Halpha, or its Gaussian fit has no finite flux and error")
+        return out
+    sys_abs = float(throughput_err_frac) * abs(flux)
+    out.update(status=ha.status, flux_fit=flux, flux_fit_err=err, flux_fit_err_sys=sys_abs,
+               flux_fit_err_total=float(np.hypot(err, sys_abs)), reason=None)
+    return out
+
+
+def _resolve_throughput_err(cfg, paths, method):
+    """`(error relativo, fuente)` del throughput que lleva el flujo; `(None, None)` si no sale de E4r.
+
+    Solo E4r da un error que corresponde al flujo detectado (T (+) q, decision del autor del 19-12 para E3 y del
+    20-12 para G2 y G3); con `g2_throughput` declarado o con el throughput de E4, nada cambia.
+    """
+    if cfg.get("g2_throughput") is not None:
+        return None, None
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    if method not in _e4r_methods(cfg):
+        return None, None
+    _filas, qc4r = load_response_throughput(
+        stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or paths["paths"].project_root), method)
+    per = ((qc4r.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
+    t, err = per.get("throughput"), per.get("err")
+    if t is None or err is None or not (float(t) > 0 and np.isfinite(float(err)) and float(err) >= 0):
+        raise RuntimeError(f"stage_h04r_qc.json no trae throughput y err finitos para {method!r}: {per!r}")
+    return float(err) / float(t), "stage_h04r_qc.per_method_at_snr5: err / throughput (err = T (+) q)"
 
 
 def _resolve_throughput(cfg, paths, method):
     if cfg.get("g2_throughput") is not None:
         return float(cfg["g2_throughput"]), "config.g2_throughput"
+    # Cambio 5 de la re-corrida final: con `h04r_apply_to_methods`, el de E4r (la linea con la fuente de R). Sin E4r,
+    # o si no paso, error: nunca el de E4 en silencio.
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    if method in _e4r_methods(cfg):
+        _filas, qc4r = load_response_throughput(
+            stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or paths["paths"].project_root), method)
+        per = ((qc4r.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
+        if per.get("throughput") is None or not float(per["throughput"]) > 0:
+            raise RuntimeError(f"stage_h04r_qc.json no trae un throughput positivo para {method!r}.")
+        return float(per["throughput"]), "stage_h04r_qc.per_method_at_snr5"
     h04 = _read_optional(paths["paths"].stage_dir / "stage_h04_qc.json") or {}
     per = ((h04.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
     if per.get("throughput") is not None and float(per["throughput"]) > 0:
@@ -443,7 +519,7 @@ def write_stage_g2(measurements, qc, paths):
         w.writeheader()
         for m in measurements:
             w.writerow(m.to_row())
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     return {"table": paths["table_csv"], "qc_json": paths["qc_json"]}
 
 

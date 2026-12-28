@@ -380,10 +380,14 @@ def build_production_extractors(config, paths, *, wave_A, psf_model, base_cube=N
 
     base = np.asarray(base_cube if base_cube is not None else _load_base_cube(), dtype=np.float64)
 
-    # aperture y optimal_ls: la llamada EXACTA de C2 y C3 (docstring del modulo).
-    ap_wave, ap_kwargs, ap_raw = production_aperture_call(
-        x01_cfg, x01_paths, base_cube=base, wave_A=wave)
-    ap_label = aperture_label(ap_kwargs["apertures"][0])
+    # aperture y optimal_ls: la llamada EXACTA de C2 y C3 (docstring del modulo). Aperture, solo si E4 lo mide: con C2
+    # por exposicion no (cambio 16 de la re-corrida final; `h04_methods` ya viene sin el y su rendimiento es el de E4r).
+    requested = config.get("h04_methods")
+    want_aperture = requested is None or "aperture" in [str(m) for m in requested]
+    if want_aperture:
+        ap_wave, ap_kwargs, ap_raw = production_aperture_call(
+            x01_cfg, x01_paths, base_cube=base, wave_A=wave)
+        ap_label = aperture_label(ap_kwargs["apertures"][0])
     ls_wave, ls_psf, ls_kwargs, ls_raw = production_optimal_ls_call(
         x02_cfg, stage_x02_paths(run_id, root), base_cube=base, wave_A=wave)
 
@@ -401,13 +405,14 @@ def build_production_extractors(config, paths, *, wave_A, psf_model, base_cube=N
         )
         return ext.product
 
-    aperture_extractor.substrate = {
-        "call": "stage_x01_aperture.x01_extraction_inputs",
-        "cube": ("stage02 (raw, wings intact) + annulus background" if ap_raw
-                 else "stage04b local-surface residual of the injected cube"),
-        "annulus_bkg_px": ap_kwargs.get("annulus_bkg_px"),
-        "flux_convention": "normrad (growth_curve=None)",
-    }
+    if want_aperture:
+        aperture_extractor.substrate = {
+            "call": "stage_x01_aperture.x01_extraction_inputs",
+            "cube": ("stage02 (raw, wings intact) + annulus background" if ap_raw
+                     else "stage04b local-surface residual of the injected cube"),
+            "annulus_bkg_px": ap_kwargs.get("annulus_bkg_px"),
+            "flux_convention": "normrad (growth_curve=None)",
+        }
     optimal_ls_extractor.substrate = {
         "call": "stage_x02_optimal.x02_extraction_inputs",
         "cube": ("stage02 (raw, wings intact) + annulus background" if ls_raw
@@ -479,7 +484,7 @@ def build_production_extractors(config, paths, *, wave_A, psf_model, base_cube=N
     )
 
     return {
-        "aperture": aperture_extractor,
+        **({"aperture": aperture_extractor} if want_aperture else {}),
         "optimal_ls": optimal_ls_extractor,
         "optimal_psfsub": optimal_psfsub_extractor,
         "psffit": psffit_extractor,

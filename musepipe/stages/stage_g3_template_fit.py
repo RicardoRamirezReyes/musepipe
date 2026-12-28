@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import load_run_config
+from ..io import write_json
 from ..models import validate_label
 from ..models.extinction import CCMExtinction
 from ..models.indices import indices_to_spt, measure_indices, select_in_range
@@ -33,7 +34,7 @@ from ..models.libraries import (data_frame, gravity_pair, resolve_declaration,
 from ..models.manifest import library_root
 from ..models.observed import (DEFAULT_BIN_CHANNELS, build_fit_masks, fit_spectrum,
                                fit_spectrum_from_inputs, load_final_spectrum,
-                               load_fit_inputs)
+                               load_fit_inputs, model_binning_from_cfg)
 from ..models.template_fit import classify_gravity, fit_powerlaw, fit_templates
 from ..models.templates import EmpiricalTemplateLibrary
 from ..paths import RunPaths
@@ -188,7 +189,7 @@ class _Spectra:
         return fit_spectrum_from_inputs(
             self.inputs, n_channels=int(n_channels), wave_range=self.wave_range,
             max_masked_frac=float(self.cfg.get("g3_fit_bin_max_masked_frac", 0.5)),
-            data_kernel_fwhm_A=kern)
+            data_kernel_fwhm_A=kern, model_binning=model_binning_from_cfg(self.cfg))
 
     @property
     def model_target(self):
@@ -331,7 +332,8 @@ def _gof_threshold(cfg, young_lib, inputs, *, lsf, ext, av_axis, dframe, wave_ra
         seed=int(cfg.get("g3_seed", 0)),
         percentile=float(cfg.get("g3_gof_calibration_percentile", 95.0)),
         max_masked_frac=float(cfg.get("g3_fit_bin_max_masked_frac", 0.5)),
-        rule=str(cfg.get("g3_gof_calibration", CALIBRATION_RULES[0])))
+        rule=str(cfg.get("g3_gof_calibration", CALIBRATION_RULES[0])),
+        model_binning=model_binning_from_cfg(cfg))
     summary = {k: v for k, v in cal.items() if k != "rows"}
     return {"value": cal["threshold_proposed"],
             "rule": cal["rule"], "n_templates_used": cal["n_templates_used"],
@@ -563,13 +565,21 @@ def compute_stage_g3_template_fit(cfg, paths, *, fit_spec=None, per_channel=None
         "spt_discrepancy_subtypes": spt_disc,
         "n_bins": int(fit_spec.n_bins), "n_eff": float(fit_spec.n_eff),
     }
+    if model_binning_from_cfg(cfg) != "bin_edges":
+        # cambio 19: solo con la clave (sin ella, el QC de siempre)
+        fit_json["binned_model"] = {
+            "rule": model_binning_from_cfg(cfg), "source": "config g3_binned_model",
+            "applies_to": "binned_gof (data fit and threshold calibration); not the native "
+                          "type fit, not the atmosphere fit",
+            "note": "each bin of the model is the plain mean of the template over the same "
+                    "channels as the data bin"}
     return rows, fit_json
 
 
 def write_stage_g3_template_fit(rows, fit_json, paths):
     paths["paths"].ensure_base_dirs()
-    paths["fit_json"].write_text(json.dumps(fit_json, indent=1, default=str))
-    paths["rows_json"].write_text(json.dumps(rows, indent=1, default=str))
+    write_json(paths["fit_json"], fit_json, indent=1, default=str)
+    write_json(paths["rows_json"], rows, indent=1, default=str)
     return {"fit_json": paths["fit_json"], "rows_json": paths["rows_json"]}
 
 

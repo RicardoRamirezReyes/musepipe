@@ -4,9 +4,10 @@ Las primeras clases no leen nada de disco fuera de un directorio temporal: los c
 posteriores (con la ley de la varianza total), los pesos iguales y por evidencia, la cuadratura, la lectura del
 cuerpo de la Tabla B.7 de un LaTeX y su comparación, y la Tabla B.7 escrita desde cadenas sintéticas (json + npz
 como los de `teff_bayes.py ajusta`) con la misma lectura que usa el script. `DatosRealesTests` (marca
-`external_data`) reproduce la Tabla B.7 del paper fila a fila desde las cadenas c0 y reconstruye un modelo con su
-`logl_max`; lee `MUSE_PROJECT_ROOT` (la raíz con `runs/` y `paper/`, por defecto el repo) y `MUSE_TEFF_CADENAS`
-(la carpeta de cadenas, por defecto la del paper); si falta algo se salta, no falla.
+`external_data`) reproduce la Tabla B.7 del paper fila a fila desde las cadenas y reconstruye un modelo con su
+`logl_max`, con la versión del paper con las decisiones tomadas (`tests/_version_paper.py`, desde el 2026-12-14: las
+cadenas finales con el peso, los runs del paper, el factor de la noche mala y el texto de `paper-peso`); lee los runs
+de `MUSE_PROJECT_ROOT` (por defecto el repo); si falta algo se salta, no falla.
 """
 import json
 import math
@@ -27,6 +28,7 @@ if str(ROOT) not in sys.path:
 from scripts import delta_entre_rejillas as dr  # noqa: E402
 from scripts import teff_bayes as tb  # noqa: E402
 from scripts import teff_cifras_texto as tc  # noqa: E402
+from tests import _version_paper as vp  # noqa: E402
 
 
 def setUpModule():
@@ -188,7 +190,8 @@ def _escribe_cadena(carpeta, slug, rejilla, av, r250, teff_mu, logz, n=3000):
     post = {"teff": tb.percentiles(teff), "logg": tb.percentiles(logg), "av": tb.percentiles(avv)}
     d = dict(etiqueta=et, slug=slug, modo="libre", av="primaria", av_fija=None if av == "prior" else float(av),
              rejilla=rejilla, datos="todo", r_analisis=250 if r250 else 500, verdad=None, semilla=1, nlive=800,
-             logz=logz, logl_max=logz + 10, posterior=post)
+             logz=logz, logl_max=logz + 10, posterior=post,
+             **({"rejilla_a_aire": True} if rejilla == "drift" else {}))
     (carpeta / f"{et}.json").write_text(json.dumps(d))
     return et
 
@@ -261,27 +264,30 @@ class TablaDesdeCadenasTests(unittest.TestCase):
 
 # ------------------------------------------------------------------ datos reales
 PROYECTO = Path(os.environ.get("MUSE_PROJECT_ROOT", ROOT))
-CADENAS = Path(os.environ.get("MUSE_TEFF_CADENAS", "~/muse_noche_20261024_c4/cadenas")).expanduser()
+#: desde el 2026-12-14, la versión del paper con las decisiones tomadas (`tests/_version_paper.py`): las cadenas finales
+#: con el peso, los runs del paper, el factor de la noche mala y el texto de `paper-peso`
+CADENAS = vp.CADENAS_CON_PESO[0]
 
 
 @pytest.mark.external_data
+@unittest.skip("las cifras del paper de hoy llevan MUSE_FACTOR_LINEA, que ya no existe (cambio 10 de la re-corrida final): se rehacen con la re-corrida y esta clase se reescribe contra el paper nuevo (autor, 21-12)")
 class DatosRealesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        tex = PROYECTO / "paper" / "main.tex"
-        runs = [PROYECTO / "runs" / json.loads(f.read_text())["paper"]["run"]
-                for f in sorted((ROOT / "targets").glob("*.json")) if "paper" in json.loads(f.read_text())]
-        if not CADENAS.is_dir() or not tex.exists() or not runs or not all(p.exists() for p in runs):
-            raise unittest.SkipTest("faltan las cadenas, el paper o los runs (MUSE_PROJECT_ROOT, MUSE_TEFF_CADENAS)")
+        falta = vp.falta(PROYECTO)
+        if falta:
+            raise unittest.SkipTest(falta)
+        cls.raiz = vp.arma_raiz(PROYECTO)
         cls.raiz_antes = tb.ROOT
-        tb.fija_raiz(PROYECTO)
+        tb.fija_raiz(cls.raiz)
         cls.K = tc.Cadenas([CADENAS])
-        cls.tex = tex.read_text()
-        cls.res = dr.calcula(cls.K, PROYECTO, tex=cls.tex)
+        cls.tex = vp.TEX.read_text()
+        cls.res = dr.calcula(cls.K, cls.raiz, tex=cls.tex)
 
     @classmethod
     def tearDownClass(cls):
         tb.fija_raiz(cls.raiz_antes)
+        vp.borra_raiz(cls.raiz)
 
     def test_la_tabla_b7_del_paper_sale_de_las_cadenas(self):
         comp = self.res["tabla_b7"]["comparacion"]

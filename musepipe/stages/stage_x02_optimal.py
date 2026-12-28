@@ -138,7 +138,11 @@ def stage_x02_config_from_run(
     cfg.setdefault("x02_bad_windows_A", _bad_windows_from_config(cfg))
     cfg.setdefault("x02_skyline_windows_A", cfg.get("skyline_windows_A", []))
     cfg.setdefault("x02_interpolated_windows_A", cfg.get("stage_e01_interpolated_windows_A", []))
-    cfg.setdefault("x02_wframe", cfg.get("wavelength_frame", "topocentric"))
+    # Sin default: si el run no declara el marco, `_wavelength_frame` lo lee de A4 y si
+    # no, `unavailable`. El "topocentric" que habia aqui se colaba como si fuera
+    # declarado y saltaba A4 (2026-11-09); los cubos de scipost con rvcorr=bary son
+    # baricentricos.
+    cfg.setdefault("x02_wframe", cfg.get("wavelength_frame"))
     cfg.setdefault("x02_bunit", cfg.get("cube_bunit", ""))
     # Local background annulus around every center (object AND controls):
     # re-references any residual pedestal (04b for LS) so all methods share

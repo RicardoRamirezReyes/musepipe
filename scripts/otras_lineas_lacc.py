@@ -257,6 +257,8 @@ def objeto(obj, manara: dict) -> dict:
     filas = {r["name"]: r for r in obj.filas("g2_line_measurements.csv")}
     g3 = obj.qc("stage_g3_qc.json")["combined_accretion"]
     lacc_ha = float(g3["l_acc_lsun"])
+    from scripts import suelo_cromosferico as _sc            # cambio 10: sin el factor de la noche mala (lo lleva la cadena)
+    _sc.sin_factor_linea()
     deteccion = g3.get("kind") == "detection"
     ficha = load_target(obj.slug, project_root=ROOT) or {}
     fisica = ficha.get("fisica") or {}

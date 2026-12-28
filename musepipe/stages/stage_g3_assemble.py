@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import load_run_config
+from ..io import write_json
 from ..constants import MSUN_OVER_MJUP, RJUP_CM, RSUN_CM
 from ..models import validate_label
 from ..models.btsettl import BTSettlLibrary
@@ -50,13 +51,20 @@ NC_ON_SYSTEMATICS = {"spectral_type", "spt_templates", "spt_indices", "teff",
 def _accretion_keys(accretion_qc, rows):
     """Lo que la rodaja de acrecion publica y el QC final tiene que conservar."""
     mdot = next((r for r in rows if r.get("property") == "mdot"), None)
-    return {"combined_accretion": accretion_qc.get("combined_accretion"),
+    keys = {"combined_accretion": accretion_qc.get("combined_accretion"),
             "mdot_p50_msun_yr": (float(mdot["value"]) if mdot and mdot.get("value") not in ("", None)
                                  else accretion_qc.get("mdot_p50_msun_yr")),
             "mdot_label": mdot.get("label") if mdot else None,
             "mdot_mr_source": accretion_qc.get("mdot_mr_source"),
             # De donde sale el flujo de Halpha: E3 (limite superior al 99 %) o G2.
             "halpha_flux_source": accretion_qc.get("halpha_flux_source")}
+    # Cambio 17 (2026-12-22): el error del flujo de Halpha que la rodaja propago a L_acc y a Mdot (cambio 9, solo
+    # con E4r). La rodaja lo declara en su QC y este paso lo sobrescribe: sin copiarlo, la tabla llevaba el error y el
+    # QC final no decia de donde salia (cadena final de ROXs 12 b, comprobacion V1i). Solo si la rodaja lo publica:
+    # sin E4r, el QC final es el de siempre.
+    if "halpha_flux_error_propagated" in accretion_qc:
+        keys["halpha_flux_error_propagated"] = accretion_qc["halpha_flux_error_propagated"]
+    return keys
 
 
 def _relabel_systematics_limited(rows, *, reason, citation, mdot_lit, mr_cite="literature"):
@@ -432,7 +440,7 @@ def _sella_ajuste_atmosferico(atmo_qc_path, stops):
     qc = json.loads(path.read_text())
     qc["stops"] = list(stops)
     qc["usable_for_downstream"] = not stops
-    path.write_text(json.dumps(qc, indent=1, default=str))
+    write_json(path, qc, indent=1, default=str)
     return qc["usable_for_downstream"]
 
 
@@ -567,7 +575,7 @@ def run_stage_g3_all(run_id, *, project_root=None, make_figures=True):
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     with paths["consistency_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=CONSISTENCY_FIELDS, extrasaction="ignore")
         w.writeheader()
@@ -643,7 +651,7 @@ def finalize_systematics_limited(run_id, *, project_root=None):
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(final)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     with paths["consistency_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=CONSISTENCY_FIELDS, extrasaction="ignore")
         w.writeheader()

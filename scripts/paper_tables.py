@@ -159,7 +159,7 @@ def _terminos_error(obj: Objeto):
     import numpy as np
 
     det, _ = _e1(obj)
-    flujos = np.array([float(r["matched_flux"]) for r in det.values()])
+    flujos = np.array([_flujo_un_ancho(r)[0] for r in det.values()])
     inter = 100.0 * np.std(flujos, ddof=1) / np.median(flujos)
 
     m3 = obj.qc("stage00q_qc.json").get("m3_flux") or {}
@@ -175,9 +175,24 @@ def _terminos_error(obj: Objeto):
     else:
         calib = None  # no medido en este cubo
 
-    por_metodo = {m: 100.0 * float(r["matched_sigma"]) / float(r["matched_flux"])
-                  for m, r in det.items()}
+    por_metodo = {m: 100.0 * _flujo_un_ancho(r)[1] / _flujo_un_ancho(r)[0] for m, r in det.items()}
     return por_metodo, inter, calib
+
+
+def _finito(valor):
+    try:
+        return math.isfinite(float(valor))
+    except (TypeError, ValueError):
+        return False
+
+
+def _flujo_un_ancho(fila):
+    """`(flujo, sigma)` del filtro de E1 a 1x LSF para todos los metodos (`flux_lsf1`), o el de la plantilla de
+    z maxima (`matched_flux`) si la tabla de E1 es anterior a esa columna. Comparar metodos con anchos distintos
+    inventaba la dispersion entre metodos (auditoria del 2026-11-18, T1)."""
+    if _finito(fila.get("flux_lsf1")) and _finito(fila.get("sigma_lsf1")):
+        return float(fila["flux_lsf1"]), float(fila["sigma_lsf1"])
+    return float(fila["matched_flux"]), float(fila["matched_sigma"])
 
 
 def _validacion(obj: Objeto) -> dict[str, str]:
@@ -221,8 +236,8 @@ def tabla_lines(objetos) -> str:
             if m in lims:
                 flujo = f"\\(<{potencia(lims[m])}\\)"
             else:
-                flujo = "\\(" + con_error(float(r["matched_flux"]) * ESCALA_CUBO,
-                                          float(r["matched_sigma"]) * ESCALA_CUBO) + "\\)"
+                f_m, s_m = _flujo_un_ancho(r)
+                flujo = "\\(" + con_error(f_m * ESCALA_CUBO, s_m * ESCALA_CUBO) + "\\)"
             # Los limites no llevan descomposicion: el ruido ya esta dentro del
             # propio limite. Solo la lleva el objeto con flujo medido.
             err = ("\\ldots" if lims else
@@ -250,8 +265,14 @@ def tabla_accretion(objetos) -> str:
         detectado = canonico not in lims
 
         if detectado:
-            f = float(ha["flux_direct"]) * ESCALA_CUBO
-            fe = float(ha["flux_direct_err"]) * ESCALA_CUBO
+            # el flujo adoptado de una deteccion: el ajuste gaussiano de anchura libre (x) LSF, con la dispersion
+            # del mismo ajuste en los controles (decision del autor del 2026-11-20); la directa si no lo hay
+            if all(_finito(ha.get(k)) for k in ("flux_fit", "flux_fit_sigma_emp")):
+                f = float(ha["flux_fit"]) * ESCALA_CUBO
+                fe = float(ha["flux_fit_sigma_emp"]) * ESCALA_CUBO
+            else:
+                f = float(ha["flux_direct"]) * ESCALA_CUBO
+                fe = float(ha["flux_direct_err"]) * ESCALA_CUBO
             c["kind"] = "\\emph{detection}"
             c["F"] = f"\\({con_error(f, fe)}\\)\\tablefootmark{{c}}"
             c["EW"] = f"\\({float(ha['ew_A']):.1f}\\pm{float(ha['ew_err_A']):.1f}\\)"

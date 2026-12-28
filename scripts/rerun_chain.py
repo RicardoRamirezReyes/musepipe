@@ -30,7 +30,14 @@ QC sigue en disco sin haber retrocedido en el tiempo. No mira si el código o
 las entradas han cambiado desde entonces: es para reanudar una corrida cortada,
 no para decidir qué hace falta re-correr.
 
-Sale con código ≠ 0 si alguna etapa falla, para poder encadenarlo.
+**Para en la primera etapa que falle**: `rc ≠ 0`, o `rc = 0` sin reescribir su
+QC (la etapa no hizo nada). Lo que va detrás consume ese producto, y correrlo
+sobre el de la pasada anterior da un resultado con `rc = 0` que mezcla dos
+pasadas (punto 16 de la auditoría del 2026-11-18; cambio 12 de la re-corrida
+final, 2026-12-21). Es la regla del conductor de sesión de la re-corrida del
+2026-11-21 (`~/muse_noche_20261121_recorrida/cadena_recorrida.py`), que recorrió
+con ella cuatro runs enteros sin pararse. Sale con 1 si para por un fallo, para
+poder encadenarlo; `PARAR` sigue siendo una parada limpia (sale con 0).
 """
 from __future__ import annotations
 
@@ -56,6 +63,19 @@ PY = sys.executable
 CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("C1", (PY, "-m", "musepipe.stages.stage_e01_psf", "--run-id", "{run}"),
      "stages/stage_e01_qc.json"),
+    # C1p justo despues de C1 y antes de C1b: rehace la posicion del compañero con la
+    # PSF que C1 acaba de ajustar, y con `companion_position_from = "psf"` la leen C1b,
+    # C2-C7, E1b, E2, E4, E4b y E4r (cambio 7 de la re-corrida final). Sin el knob no
+    # la lee nadie y no corre (`APLICA`).
+    ("C1p", (PY, "-m", "musepipe.stages.stage_c1p_psf_position", "--run-id", "{run}"),
+     "stages/stage_c1p_psf_position_qc.json"),
+    # C1b justo despues de C1: resta la PSF de cada exposicion con el modelo que C1
+    # acaba de ajustar, y C3 (`optimal_psfsub`) consume su cubo si existe. Faltaba
+    # aqui, y re-correr desde C1 dejaba a C3 sobre el cubo de la PSF VIEJA (el lote
+    # de la re-corrida del 2026-11-21 la corrio aparte por eso). Es opcional en el
+    # registro: solo corre en los runs que la tienen (`APLICA`).
+    ("C1b", (PY, "-m", "musepipe.stages.stage_e01b_perobs_subtract", "--run-id", "{run}"),
+     "stages/stage_e01b_qc.json"),
     ("04b", (PY, "-m", "musepipe.stages.stage04b_local_surface", "--run-id", "{run}"),
      "stages/stage04b_qc.json"),
     ("C2", (PY, "-m", "musepipe.stages.stage_x01_aperture", "--run-id", "{run}"),
@@ -68,25 +88,36 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "stages/spec_sgf_qc.json"),
     ("C6", (PY, "-m", "musepipe.stages.stage_x05_lpm", "--run-id", "{run}"),
      "stages/spec_lpm_qc.json"),
+    # E4 y G1 ANTES que D1, aunque la letra diga lo contrario. E3 divide su limite de
+    # flujo por el throughput que E4 escribe en
+    # `tables/injection_throughput_by_method.csv`, y E4 no lee nada de E3: con el
+    # orden por numero, E3 leia el throughput de la corrida ANTERIOR (2026-08-20:
+    # un Mdot con un throughput un 13-17 % mas bajo del que E4 acababa de medir).
+    # Y D1 lee de G1 los pares validados y la correlacion de los canales, y G1 necesita
+    # la tabla de E4: con G1 despues de D1, D1 caia a n_eff/n = 1 y a un solo par
+    # (los tres runs nuevos de noviembre de 2026). E4 lee solo productos de B y C, y
+    # G1 los de C4, 04b, B2 y E4: no hay ciclo. La cadena se ordena por dependencia,
+    # no por nombre (`tests/test_rerun_chain.py`); D1 para si falta G1.
+    ("E4", (PY, "-m", "musepipe.stages.stage_h04_injection", "--run-id", "{run}"),
+     "stages/stage_h04_qc.json"),
+    ("G1", (PY, "scripts/run_g1.py", "--run-id", "{run}"),
+     "stages/stage_g1_qc.json"),
     ("D1", (PY, "-m", "musepipe.stages.stage_x10_compare", "--run-id", "{run}"),
      "stages/stage_x10_qc.json"),
     ("D2", (PY, "-m", "musepipe.stages.stage_x11_calibrate", "--run-id", "{run}"),
      "stages/stage_x11_qc.json"),
     ("E1", (PY, "-m", "musepipe.stages.stage_h01_detect", "--run-id", "{run}"),
      "stages/stage_h01_qc.json"),
+    # E4r justo despues de E1: inyecta la linea con la fuente de R de C2 y la filtra
+    # como E1 (centro de E1, error y canales de D2), y su rendimiento lo leen E3 y G2
+    # para los metodos de `h04r_apply_to_methods` (cambio 5 de la re-corrida final).
+    # Sin el knob no la lee nadie y no corre (`APLICA`). E1b y E2 no la usan.
+    ("E4r", (PY, "-m", "musepipe.stages.stage_h04r_response_injection", "--run-id", "{run}"),
+     "stages/stage_h04r_qc.json"),
     ("E1b", (PY, "-m", "musepipe.stages.stage_h01b_fovmap", "--run-id", "{run}"),
      "stages/stage_h01b_qc.json"),
     ("E2", (PY, "-m", "musepipe.stages.stage_h02_artifacts", "--run-id", "{run}"),
      "stages/stage_h02_qc.json"),
-    # E4 ANTES que E3, aunque la letra diga lo contrario: E3 divide su limite de
-    # flujo por el throughput que E4 escribe en
-    # `tables/injection_throughput_by_method.csv`, y E4 no lee nada de E3. Con el
-    # orden por numero, E3 leia el throughput de la corrida ANTERIOR: el
-    # 2026-08-20, con la extraccion nueva, eso dejo el Mdot de E3 calculado con
-    # un throughput un 13-17 % mas bajo del que E4 acababa de medir. La cadena se
-    # ordena por dependencia, no por nombre (`tests/test_rerun_chain.py`).
-    ("E4", (PY, "-m", "musepipe.stages.stage_h04_injection", "--run-id", "{run}"),
-     "stages/stage_h04_qc.json"),
     ("E3", (PY, "-m", "musepipe.stages.stage_h03_limits", "--run-id", "{run}"),
      "stages/stage_h03_qc.json"),
     ("E5", (PY, "-m", "musepipe.stages.stage_h05_contrast", "--run-id", "{run}"),
@@ -97,8 +128,6 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "report/run_summary.json"),
     ("G0", (PY, "scripts/run_g0.py", "--run-id", "{run}"),
      "stages/stage_g0_qc.json"),
-    ("G1", (PY, "scripts/run_g1.py", "--run-id", "{run}"),
-     "stages/stage_g1_qc.json"),
     ("G2", (PY, "-c", "from musepipe.stages.stage_g2_measure_lines import run_stage_g2;"
                       " print(run_stage_g2('{run}'))"),
      "stages/stage_g2_qc.json"),
@@ -119,6 +148,61 @@ CADENA: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 IDS = tuple(etapa for etapa, _cmd, _qc in CADENA)
+
+
+def _config(run_dir: Path) -> dict:
+    """La clave `config` del run, cruda (sin la pila cientifica); {} si no se puede leer."""
+    try:
+        cfg = json.loads((run_dir / "config" / "config.json").read_text(encoding="utf-8")).get("config", {})
+    except (OSError, ValueError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def no_aplica_c1b(run_dir: Path) -> str | None:
+    """`None` si C1b toca en este run; si no, el motivo para no correrla.
+
+    Toca si el run ya la tiene (su QC o su cubo en `stages/`) y C3 usa ese cubo
+    (`x02_psfsub_per_observation`, por defecto verdadero). Un run que nunca la tuvo
+    no la estrena aqui: C3 resta sobre el combinado y ya lo declara en su QC.
+    """
+    stages = run_dir / "stages"
+    if not ((stages / "stage_e01b_qc.json").exists() or (stages / "cube_psfsub_perobs.fits").exists()):
+        return "el run no tiene C1b (ni su QC ni stages/cube_psfsub_perobs.fits)"
+    if _config(run_dir).get("x02_psfsub_per_observation", True) is False:
+        return "C3 no usa el cubo de C1b (x02_psfsub_per_observation = false)"
+    return None
+
+
+def no_aplica_c1p(run_dir: Path) -> str | None:
+    """`None` si C1p toca: el run declara `companion_position_from = "psf"`.
+
+    Con cualquier otro valor la etapa no corre aqui y lo dice: un valor que no es
+    "b3" ni "psf" lo rechaza la primera etapa que lo lee (`musepipe/positions.py`),
+    no este conductor, que no carga la pila cientifica.
+    """
+    valor = _config(run_dir).get("companion_position_from")
+    if valor == "psf":
+        return None
+    return f"nadie lee C1p (companion_position_from = {valor!r}; solo con \"psf\")"
+
+
+def no_aplica_e4r(run_dir: Path) -> str | None:
+    """`None` si E4r toca: el run declara `h04r_apply_to_methods` no vacio.
+
+    Un valor mal formado (una cadena, un metodo que no es `aperture`) hace correr la
+    etapa, que lo rechaza con su motivo y para la cadena: mejor que saltarla y que E3
+    pare despues por no encontrarla.
+    """
+    valor = _config(run_dir).get("h04r_apply_to_methods")
+    if valor:
+        return None
+    return f"nadie lee E4r (h04r_apply_to_methods = {valor!r})"
+
+
+#: Etapas opcionales del registro: etapa -> funcion(run_dir) que da el motivo para no
+#: correrla, o None si toca. Una etapa que no toca queda en la bitacora como `no_aplica`.
+APLICA = {"C1p": no_aplica_c1p, "C1b": no_aplica_c1b, "E4r": no_aplica_e4r}
 
 
 def qc_del_registro(etapa: str) -> tuple[str, ...]:
@@ -273,13 +357,15 @@ def main(argv=None) -> int:
         print(f"  --saltar-hechos: {len(ya)} ya en la bitácora ({', '.join(ya) or '-'})", flush=True)
     if args.dry_run:
         for etapa, cmd, qc in sel:
-            marca = "SALTA " if etapa in hechas else "      "
-            print(f"  {marca}{etapa:4s} {qc:52s} {' '.join(cmd).replace('{run}', args.run_id)[:70]}")
+            no_aplica = APLICA[etapa](run_dir) if etapa in APLICA else None
+            marca = "NO APL" if no_aplica else "SALTA " if etapa in hechas else "      "
+            print(f"  {marca} {etapa:4s} {qc:52s} {' '.join(cmd).replace('{run}', args.run_id)[:70]}")
         print("\n--dry-run: no se ha lanzado nada.")
         return 0
 
     logs.mkdir(parents=True, exist_ok=True)
-    nuevas, t_total, fallos, saltadas = [], time.time(), 0, 0
+    nuevas, t_total, fallos, saltadas, no_aplican = [], time.time(), 0, 0, 0
+    pendientes = [e for e, _c, _q in sel]
 
     def guarda():
         """La bitacora, con lo previo delante: se acumula, no se pisa."""
@@ -288,9 +374,18 @@ def main(argv=None) -> int:
             encoding="utf-8")
 
     for etapa, cmd, qc_rel in sel:
+        pendientes.remove(etapa)
         if parar.exists():
             print(f"{parar.name} presente: parada limpia antes de {etapa}.", flush=True)
             break
+        no_aplica = APLICA[etapa](run_dir) if etapa in APLICA else None
+        if no_aplica:
+            no_aplican += 1
+            nuevas.append({"etapa": etapa, "rc": 0, "segundos": 0.0, "qc_reescrito": False,
+                           "qc": qc_rel, "no_aplica": no_aplica})
+            print(f"  {etapa:4s} NO APLICA      -   {no_aplica}", flush=True)
+            guarda()
+            continue
         if etapa in hechas:
             saltadas += 1
             nuevas.append({"etapa": etapa, "rc": 0, "segundos": 0.0,
@@ -313,20 +408,32 @@ def main(argv=None) -> int:
                 "qc_mtime": qc.stat().st_mtime if qc.exists() else None,
                 "terminado_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
         if proc.returncode != 0:
-            fallos += 1
             fila["stderr"] = proc.stderr[-2000:]
+        falla = proc.returncode != 0 or not reescrito
+        if falla:
+            fallos += 1
+            # Lo que no se corre por este fallo, para que la bitacora lo diga.
+            fila["para_la_cadena"] = True
+            fila["no_corridas"] = list(pendientes)
         nuevas.append(fila)
-        marca = ("OK " if proc.returncode == 0 and reescrito
-                 else "rc!=0" if proc.returncode else "SIN QC")
+        marca = ("OK " if not falla else "rc!=0" if proc.returncode else "SIN QC")
         print(f"  {etapa:4s} {marca:6s} {dt:7.1f}s   {qc_rel}", flush=True)
         if proc.returncode != 0 and proc.stderr.strip():
             print("      " + proc.stderr.strip().splitlines()[-1][:200], flush=True)
         guarda()
+        if falla:
+            motivo = f"rc={proc.returncode}" if proc.returncode else "rc=0 sin reescribir su QC"
+            print(f"PARADA en {etapa} ({motivo}): no se corre lo que sigue"
+                  f" ({', '.join(pendientes) or '-'}).", flush=True)
+            break
 
-    corridas = [f for f in nuevas if not f.get("saltada")]
-    ok = sum(1 for f in corridas if f["rc"] == 0)
-    extra = f"; {saltadas} saltadas" if saltadas else ""
-    print(f"\ntotal {time.time() - t_total:.0f}s; {ok} de {len(corridas)} con rc=0{extra}"
+    corridas = [f for f in nuevas if not f.get("saltada") and not f.get("no_aplica")]
+    ok = sum(1 for f in corridas if f["rc"] == 0 and f["qc_reescrito"])
+    extra = (f"; {saltadas} saltadas" if saltadas else "") + (f"; {no_aplican} no aplican" if no_aplican else "")
+    parada = next((f for f in corridas if f.get("para_la_cadena")), None)
+    if parada is not None:
+        extra += f"; PARADA en {parada['etapa']}, {len(parada['no_corridas'])} sin correr"
+    print(f"\ntotal {time.time() - t_total:.0f}s; {ok} de {len(corridas)} con rc=0 y QC reescrito{extra}"
           f"  ·  bitácora en {logs / 'rerun_log.json'}", flush=True)
     return 1 if fallos else 0
 

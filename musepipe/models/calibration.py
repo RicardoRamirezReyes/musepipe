@@ -44,8 +44,8 @@ from __future__ import annotations
 import numpy as np
 
 from .fit import _best_scale_chi2
-from .observed import FitSpectrum, neff_over_n_per_channel, rebin_for_fit
-from .prep import prepare_template_base
+from .observed import MODEL_BINNINGS, FitSpectrum, neff_over_n_per_channel, rebin_for_fit
+from .prep import bin_channel_model, prepare_template_base
 from .template_fit import _template_items, declared_prep_kwargs, fit_templates
 
 
@@ -81,29 +81,42 @@ def correlated_noise(n, corr_len, rng):
     return y / np.sqrt(np.sum(k ** 2))
 
 
-def _fit_spectrum_from_rebin(reb, n_channels):
+def _fit_spectrum_from_rebin(reb, n_channels, channel_wave=None):
+    """``channel_wave`` (cambio 19): con él, y más de un canal por bin, el espectro
+    lleva los canales de cada bin (el modelo se promedia sobre ellos)."""
     native = int(n_channels) == 1
     n_dof = reb["n_eff_total"] if native else float(reb["n_bins"])
+    same = channel_wave is not None and not native
     return FitSpectrum(reb["wave_bin"], reb["flux_bin"], reb["err_bin"], reb["n_bins"],
                        reb["n_eff_total"], {}, n_dof=n_dof, bin_channels=int(n_channels),
                        dof_weight=(reb["neff_over_n_bin"] if native
-                                   else np.ones(reb["n_bins"])))
+                                   else np.ones(reb["n_bins"])),
+                       channel_wave=(np.asarray(channel_wave, float) if same else None),
+                       bin_members=(reb["members"] if same else None))
 
 
 def calibrate_gof_threshold(library, inputs, *, wave_range, n_channels, lsf_fwhm_A,
                             extinction, av_axis, data_frame, n_draws=20, seed=0,
                             percentile=95.0, max_masked_frac=0.5, late_code_min=5.0,
-                            rule="same_subtype_neighbour"):
+                            rule="same_subtype_neighbour", model_binning=MODEL_BINNINGS[0]):
     """Distribución leave-one-out de χ²_ν en el subtipo correcto, en la
     representación de ``n_channels`` canales por bin, y umbral propuesto.
 
     ``inputs``: :func:`musepipe.models.observed.load_fit_inputs` del run (o un
     equivalente sintético): rejilla, flujo y error por canal del compañero,
     máscara D9, bad mask y covarianza de G1.
+
+    ``model_binning`` (``g3_binned_model``): con ``"same_channels"`` el modelo de
+    cada bin es la media de la plantilla sobre los mismos canales que el dato
+    sintético (cambio 19); el umbral se calibra con la receta con que se juzga.
     """
     if rule not in CALIBRATION_RULES:
         raise RuntimeError(f"g3_gof_calibration desconocida: {rule!r} (válidas: "
                            f"{CALIBRATION_RULES})")
+    if model_binning not in MODEL_BINNINGS:
+        raise RuntimeError(f"model_binning desconocido: {model_binning!r} "
+                           f"(válidos: {MODEL_BINNINGS})")
+    mismos_canales = model_binning == "same_channels" and int(n_channels) != 1
     wave = np.asarray(inputs["wave"], float)
     flux = np.asarray(inputs["flux"], float)
     sig = np.asarray(inputs["err"], float)
@@ -118,15 +131,27 @@ def calibrate_gof_threshold(library, inputs, *, wave_range, n_channels, lsf_fwhm
     rng = np.random.default_rng(int(seed))
 
     items = _template_items(library, per_spectrum=True)
-    truth_base = []
+    truth_base, truth_mismatch = [], []
     for _c, _l, _o, tmpl in items:
-        base, _ = prepare_template_base(tmpl, wave, lsf_fwhm_A=lsf_fwhm_A,
-                                        **declared_prep_kwargs(tmpl, data_frame))
+        base, mism = prepare_template_base(tmpl, wave, lsf_fwhm_A=lsf_fwhm_A,
+                                           **declared_prep_kwargs(tmpl, data_frame))
         truth_base.append(base)
+        truth_mismatch.append(mism)
     codes_all = np.array([it[0] for it in items], float)
     prepared_by_grid = {}
 
-    def prepared_for(grid):
+    def prepared_for(fs):
+        grid = fs.wave_bin
+        if fs.same_channels:
+            # mismos canales que el dato: la plantilla canal a canal ya está
+            # (``truth_base``, mismos argumentos), solo se promedia por bin
+            key = ("same_channels", len(fs.bin_members),
+                   np.concatenate(fs.bin_members).tobytes() if fs.bin_members else b"")
+            if key not in prepared_by_grid:
+                prepared_by_grid[key] = {
+                    j: (bin_channel_model(truth_base[j], fs.bin_members), truth_mismatch[j])
+                    for j in range(len(items))}
+            return prepared_by_grid[key]
         key = (grid.size, float(grid[0]), float(grid[-1]), float(np.sum(grid)))
         if key not in prepared_by_grid:
             prepared_by_grid[key] = {
@@ -162,10 +187,10 @@ def calibrate_gof_threshold(library, inputs, *, wave_range, n_channels, lsf_fwhm
             reb = rebin_for_fit(wave, data, sig, m_i, cov, n_channels=int(n_channels),
                                 wave_range=wave_range, bad_mask=bad_mask,
                                 max_masked_frac=max_masked_frac)
-            fs = _fit_spectrum_from_rebin(reb, n_channels)
+            fs = _fit_spectrum_from_rebin(reb, n_channels, wave if mismos_canales else None)
             res = fit_templates(fs, library, extinction, av_axis=av_axis,
                                 lsf_fwhm_A=lsf_fwhm_A, data_frame=data_frame,
-                                per_spectrum=True, prepared=prepared_for(fs.wave_bin),
+                                per_spectrum=True, prepared=prepared_for(fs),
                                 exclude=lambda j, _c, _o, i=i: j == i)
             at = [r for r in res["ranking"] if r["spt_code"] in correct]
             best_at = min(at, key=lambda r: r["chi2"])
@@ -196,6 +221,7 @@ def calibrate_gof_threshold(library, inputs, *, wave_range, n_channels, lsf_fwhm
     same = [r for r in rows if r["correct_how"] == "same_subtype"]
     used = sorted({(r["template_index"], r["object"], r["spt"]) for r in rows})
     return {
+        **({"model_binning": "same_channels"} if mismos_canales else {}),
         "rule": rule,
         "n_templates_library": len(items),
         "n_templates_used": len(used),

@@ -5,9 +5,10 @@ Las primeras clases no leen nada de disco: la regla del tipo equivalente con pla
 de las plantillas de las cadenas c0, tecleadas, que dan los tipos impresos), el solape de intervalos, los redondeos
 del texto, las frases que se componen (el solape del 68 %, la lista de rejillas por debajo del nivel, la dispersión
 entre rejillas), la búsqueda de una frase en el LaTeX y la carga de cadenas de varias carpetas. `CadenasRealesTests`
-(marca `external_data`) corre el script entero sobre las cadenas del paper y el `main.tex` del clon que tiene
-`runs/` y `paper/` (`MUSE_PROJECT_ROOT`, por defecto el repo; `MUSE_TEFF_CADENAS`, las carpetas separadas por `:`,
-por defecto las del paper); si falta algo se salta, no falla.
+(marca `external_data`) corre el script entero sobre la versión del paper con las decisiones tomadas
+(`tests/_version_paper.py`, desde el 2026-12-14): las cadenas finales con el peso y, para las cifras entre paréntesis,
+sin él; los runs del paper; el factor de la noche mala; el texto de `paper-peso` (`MUSE_PAPER_TEX`). Los runs se
+leen de `MUSE_PROJECT_ROOT` (por defecto el repo); si falta algo se salta, no falla.
 """
 import json
 import os
@@ -25,6 +26,7 @@ if str(ROOT) not in sys.path:
 
 from scripts import teff_bayes as tb  # noqa: E402
 from scripts import teff_cifras_texto as tc  # noqa: E402
+from tests import _version_paper as vp  # noqa: E402
 
 
 def setUpModule():
@@ -250,33 +252,43 @@ class CargaDeCadenasTests(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------- datos reales
 PROYECTO = Path(os.environ.get("MUSE_PROJECT_ROOT", ROOT))
-CADENAS = [Path(p).expanduser() for p in os.environ.get("MUSE_TEFF_CADENAS", ":".join((
-    "~/muse_noche_20261024_c4/cadenas", "~/muse_sesion_20261018/teff_datos_logg5/res",
-    "~/muse_sesion_20261016/teff_datos/res_drift", "~/muse_noche_20261021/res",
-    "~/muse_sesion_20261014/teff_mcmc/res"))).split(":")]
+#: desde el 2026-12-14, la versión del paper con las decisiones tomadas (`tests/_version_paper.py`): con el peso por
+#: banda (decisión 5) y, para las cifras entre paréntesis, sin él
+CADENAS = vp.CADENAS_CON_PESO
+CADENAS_SIN_PESO = vp.CADENAS_SIN_PESO
 
 
 @pytest.mark.external_data
+@unittest.skip("las cifras del paper de hoy llevan MUSE_FACTOR_LINEA, que ya no existe (cambio 10 de la re-corrida final): se rehacen con la re-corrida y esta clase se reescribe contra el paper nuevo (autor, 21-12)")
 class CadenasRealesTests(unittest.TestCase):
-    """Las 167 cadenas c0 + 22 que no leen MUSE contra el `main.tex` del paper (2026-10-26)."""
+    """Las 167 cadenas c0 + 22 que no leen MUSE contra el texto del paper (2026-10-26); desde el 2026-12-14, la
+    versión del paper con las decisiones tomadas: con el peso y, para las cifras entre paréntesis, sin él."""
 
     @classmethod
     def setUpClass(cls):
-        tex = PROYECTO / "paper" / "main.tex"
-        runs = [PROYECTO / "runs" / r / "stages" / "stage_g3_qc.json" for r in ("ROXs12b_invvar", "ROXs42Bb_realigned")]
-        if not all(p.exists() for p in runs) or not tex.exists() or not all(d.is_dir() for d in CADENAS):
-            raise unittest.SkipTest("faltan los runs del paper, paper/main.tex o las carpetas de cadenas "
-                                    "(MUSE_PROJECT_ROOT, MUSE_TEFF_CADENAS)")
-        cls.K = tc.Cadenas(CADENAS)
-        cls.calc = tc.Calculo(cls.K, PROYECTO)
-        cls.tex = tex.read_text()
+        falta = vp.falta(PROYECTO, sin_peso=True)
+        if falta:
+            raise unittest.SkipTest(falta)
+        cls.raiz = vp.arma_raiz(PROYECTO)
+        cls.raiz_antes = tb.ROOT
+        tb.fija_raiz(cls.raiz)
+        cls.K, cls.K0 = tc.Cadenas(CADENAS), tc.Cadenas(CADENAS_SIN_PESO)
+        cls.calc = tc.Calculo(cls.K, cls.raiz)
+        cls.calc.c["sin_peso"] = tc.Calculo(cls.K0, cls.raiz).c
+        cls.tex = vp.TEX.read_text()
         cls.res = tc.evalua(cls.calc.c, tc.cifras(), cls.tex)
+
+    @classmethod
+    def tearDownClass(cls):
+        tb.fija_raiz(cls.raiz_antes)
+        vp.borra_raiz(cls.raiz)
 
     def test_todas_las_frases_estan_en_el_paper(self):
         no = {r["id"]: r.get("error") or r["estado"] for r in self.res if r["estado"] != "en el paper"}
         self.assertEqual(no, {})
         self.assertEqual([r["id"] for r in self.res if tc.falla(r)], [])
         self.assertTrue(all(r["guarda"] is not False for r in self.res))
+        self.assertEqual((self.K.forma(), self.K0.forma()), (tb.CON_PESO, tb.SIN_PESO))
 
     def test_las_cadenas_usadas(self):
         if CADENAS[0].name != "cadenas":
@@ -285,10 +297,13 @@ class CadenasRealesTests(unittest.TestCase):
         self.assertEqual(self.K.fuera_de_la_primera(), {"sin espectro": 4, "solo IR": 18})
 
     def test_una_cifra_cambiada_se_detecta(self):
-        tex = self.tex.replace(r"\(T_{\rm eff} = 2150\)--\(2330\)~K for", r"\(T_{\rm eff} = 2160\)--\(2330\)~K for")
+        # la T_eff de ROXs 42B b de la Sect. 4.2 y del apéndice B; solo cuentan las frases que la cifra cambiada hace
+        # fallar (las que ya fallan con el texto tal cual las dice el test de arriba)
+        tex = self.tex.replace(r"\(T_{\rm eff} = 2200\)--\(2320\)~K for", r"\(T_{\rm eff} = 2210\)--\(2320\)~K for")
         self.assertNotEqual(tex, self.tex)
         res = {r["id"]: r for r in tc.evalua(self.calc.c, tc.cifras(), tex)}
-        self.assertEqual(sorted(k for k, r in res.items() if tc.falla(r)), ["apB_42b", "s42_T"])
+        antes = {r["id"] for r in self.res if tc.falla(r)}
+        self.assertEqual(sorted(k for k, r in res.items() if tc.falla(r) and k not in antes), ["apB_42b", "s42_T"])
 
 
 if __name__ == "__main__":

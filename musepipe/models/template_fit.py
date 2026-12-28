@@ -16,7 +16,8 @@ from scipy.optimize import nnls
 
 from ..constants import spt_label
 from .fit import _best_scale_chi2
-from .prep import apply_extinction, prepare_template_base
+from .prep import (apply_extinction, prepare_template_base,
+                   prepare_template_base_same_channels)
 
 _DEFAULT_VEILING_ALPHA = (-2.0, -1.0, 0.0, 1.0, 2.0)
 _LAMBDA_REF_A = 7500.0
@@ -47,6 +48,22 @@ def _model(template, wave, extinction, av, lsf_fwhm_A, data_frame=None,
         template, wave, lsf_fwhm_A=lsf_fwhm_A, target_fwhm_A=target_fwhm_A,
         **declared_prep_kwargs(template, data_frame))
     return apply_extinction(base, wave, extinction, av), mismatch
+
+
+def base_for_fit(template, fit_spec, *, lsf_fwhm_A, target_fwhm_A=None, data_frame=None):
+    """La plantilla, sin extinción ni escala, en los bins de ``fit_spec``.
+
+    Si el espectro lleva los canales de cada bin (``g3_binned_model =
+    "same_channels"``, cambio 19) la plantilla se promedia sobre esos mismos
+    canales; si no, como siempre: sobre la rejilla de bins.
+    Devuelve ``(base, resolution_mismatch)``.
+    """
+    kw = dict(lsf_fwhm_A=lsf_fwhm_A, target_fwhm_A=target_fwhm_A,
+              **declared_prep_kwargs(template, data_frame))
+    if getattr(fit_spec, "same_channels", False):
+        return prepare_template_base_same_channels(
+            template, fit_spec.channel_wave, fit_spec.bin_members, **kw)
+    return prepare_template_base(template, np.asarray(fit_spec.wave_bin, float), **kw)
 
 
 def _dof_used(fit_spec, used):
@@ -112,9 +129,8 @@ def fit_templates(fit_spec, library, extinction, *, av_axis, lsf_fwhm_A,
         if prepared is not None and i in prepared:
             base, mismatch = prepared[i]
         else:
-            base, mismatch = prepare_template_base(
-                tmpl, wave, lsf_fwhm_A=lsf_fwhm_A, target_fwhm_A=target_fwhm_A,
-                **declared_prep_kwargs(tmpl, data_frame))
+            base, mismatch = base_for_fit(tmpl, fit_spec, lsf_fwhm_A=lsf_fwhm_A,
+                                          target_fwhm_A=target_fwhm_A, data_frame=data_frame)
         best = {"chi2": np.inf, "av": np.nan, "scale": np.nan,
                 "veiling_a": 0.0, "veiling_alpha": np.nan, "resolution_mismatch": False}
         # los χ² de todos los A_V (y de todas las plantillas) sobre los MISMOS
@@ -220,4 +236,5 @@ def classify_gravity(results_by_class) -> dict:
     return out
 
 
-__all__ = ["classify_gravity", "declared_prep_kwargs", "fit_powerlaw", "fit_templates"]
+__all__ = ["base_for_fit", "classify_gravity", "declared_prep_kwargs", "fit_powerlaw",
+           "fit_templates"]

@@ -151,6 +151,39 @@ def spatial_inflation_by_box(image, *, boxes=(1, 2, 3, 4, 5), n_samples=400, see
     return out
 
 
+def spatial_inflation_from_channel_differences(band_cube, *, region=(slice(0, 60), slice(0, 60)),
+                                                boxes=(1, 2, 3, 4, 5), n_samples=400, seed=0):
+    """`spatial_inflation_by_box` sobre diferencias de canales ADYACENTES, no sobre una imagen de continuo.
+
+    Restar dos canales vecinos quita todo lo estatico —el halo de la primaria, su gradiente y su estructura
+    suave— y deja el ruido de un canal (por dos), que es lo que el remuestreo correlaciona entre spaxels. La
+    mediana de una imagen de continuo, que es lo que G1 usaba hasta la auditoria del 2026-11-18, mide el halo:
+    5.5 (3x3) y 19 (5x5) en los dos runs del paper, 5.5 y 17 aun quitando un plano, contra 1.7 y 1.8 aqui.
+
+    `band_cube` es (n_canales, ny, nx). Se toman los pares (0,1), (2,3), ... (sin solaparse) y se devuelve
+    `{"by_box": {N: mediana}, "p16": {...}, "p84": {...}, "n_pairs": n}`.
+    """
+    cube = np.asarray(band_cube, dtype=np.float64)
+    por_caja = {int(n): [] for n in boxes}
+    n_pairs = 0
+    for k in range(0, cube.shape[0] - 1, 2):
+        diff = (cube[k + 1] - cube[k])[region]
+        if not np.any(np.isfinite(diff)):
+            continue
+        out = spatial_inflation_by_box(diff, boxes=boxes, n_samples=n_samples, seed=int(seed) + k)
+        for n in boxes:
+            por_caja[int(n)].append(out[int(n)])
+        n_pairs += 1
+    resumen = {"by_box": {}, "p16": {}, "p84": {}, "n_pairs": int(n_pairs)}
+    for n, vals in por_caja.items():
+        vals = np.asarray(vals, dtype=np.float64)
+        vals = vals[np.isfinite(vals)]
+        resumen["by_box"][n] = float(np.median(vals)) if vals.size else float("nan")
+        resumen["p16"][n] = float(np.percentile(vals, 16)) if vals.size else float("nan")
+        resumen["p84"][n] = float(np.percentile(vals, 84)) if vals.size else float("nan")
+    return resumen
+
+
 # --------------------------------------------------------------------------
 # Bias budget + verdict rules (spec §5/§6)
 # --------------------------------------------------------------------------
@@ -193,5 +226,6 @@ __all__ = [
     "method_verdict",
     "n_eff_over_n",
     "spatial_inflation_by_box",
+    "spatial_inflation_from_channel_differences",
     "spectral_covariance_blocks",
 ]

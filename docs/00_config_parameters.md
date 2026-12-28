@@ -186,14 +186,171 @@ cambie el crop, el centrado de Stage01 o la estructura de stripes.
 |---|---|---|
 | `x06_apertures` | las de C2 (`x01_apertures`) | aperturas a extraer; se LEEN del config resuelto de C2 |
 | `x06_annulus_bkg_px` | el de C2 | anillo de fondo `(r_in, r_out, exclusion)` |
-| `x06_n_controls` | 8 | posiciones de control al mismo radio |
+| `x06_n_controls` | el de C2 (`x01_control_apertures`; 8 sin el) | posiciones de control al mismo radio; con 38, 33 controles, los de C2 (cambio 15 de la re-corrida final; antes 8 siempre, 7 controles). E4b: `x06b_n_controls`, igual |
 | `x06_group_by` | `none` | `none` o `night`: un producto por noche |
 | `x06_combine` | `invvar` | `invvar` / `exptime` / `equal` / `sum` (ver spec C7) |
 | `x06_weight_band_A` | `[8600, 9000]` | banda donde se miden los pesos; **no** puede ser la que se mide |
-| `x06_sigma_shrink` | `none` | cómo se estima la σ_i de `invvar`: `none` (sus 7 controles tal cual), `night` (la σ cruda de su noche, apcorr_i intacta) o `auto` (encogida en la fracción que χ²_k no explica; λ por noche en el QC). Los n_eff de los tres modos se publican siempre |
+| `x06_sigma_shrink` | `none` | cómo se estima la σ_i de `invvar`: `none` (sus controles tal cual), `night` (la σ cruda de su noche, apcorr_i intacta) o `auto` (encogida en la fracción que χ²_k no explica; λ por noche en el QC). Los n_eff de los tres modos se publican siempre |
 | `x06_max_workers` | 4 | el techo lo pone la memoria (un cubo alineado por worker) |
 | `x06_flux_convention` | la del run | `normrad` o `total` |
 | `x06_wframe` | — | marco de lambda declarado, por delante del QC de A4 |
+
+## C2 Por Exposicion (`musepipe/stages/stage_x01_perexp.py`, cambio 1 de la re-corrida final)
+
+Sin `x01_extraction`, C2 hace lo de siempre (cubo combinado). Con `per_exposure` mide el compañero y los mismos
+controles de C2 en cada exposicion (caja de `x01_apertures`, anillo de `x01_annulus_bkg_px`, apcorr del modelo de
+PSF de esa exposicion en `psf_model_mixture.json`) y combina las MEDIDAS; escribe los mismos productos de C2. El
+error es empirico (controles combinados); `STAT` no se usa. Con `x01_perexp_response` divide el compañero y los
+controles por la respuesta R(λ) (cambio 3, abajo). `x01_extraction_inputs` (la E4 de siempre) se niega en este modo.
+El producto declara `EXTRMODE = per_exposure`, y su `INCUBESH` es el sha del plan de exposiciones, no el de un cubo.
+D1 lo acepta así (cambio 13): no lo compara con los cubos, lo declara en sus avisos y en `per_exposure_inputs` de su
+QC, y sigue exigiendo un solo cubo combinado a los otros cinco (referencia: `optimal_ls`; C1b, como siempre, declarado).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x01_extraction` | `combined_cube` | `combined_cube` o `per_exposure`; otro valor es un error |
+| `x01_perexp_exclude` | `[]` | `exposure_id` que no entran; uno que el plan no tenga es un error |
+| `x01_perexp_weight_law` | `plan` | `plan` (el `weight` del plan del combinado), `explicit` o `filter_band` |
+| `x01_perexp_weights` | — | `{exposure_id: peso}` para `explicit`: exactamente las exposiciones usadas |
+| `x01_perexp_filter_reference` | — | espectro de D2 (`spec_calibrated_aperture_object.fits`) del que `filter_band` toma λ, `flux_err_stat` y los canales buenos de E1; obligatorio para esa ley, con su sha en el QC |
+| `x01_perexp_filter_bands_A` | `[[6330, 6530], [6600, 6780]]` | bandas de centros del filtro (la banda vecina de Hα, decision 9 del 18-12) |
+| `x01_perexp_filter_step_A` | `12` | paso entre centros, extremos incluidos (33 centros) |
+| `x01_perexp_filter_window_A` | `[6290, 6840]` | canales donde se quita el continuo y se filtra (440) |
+| `x01_perexp_filter_fwhm_A` | la LSF de E1 (`h01_lsf_fwhm_A` → A4) | FWHM del filtro |
+| `x01_perexp_max_workers` | 4 | exposiciones en paralelo (un cubo alineado por hilo) |
+
+La respuesta R(λ) (`musepipe/response.py`, cambio 3 de la re-corrida final). Una fuente falsa, la primaria de cada
+exposicion ⊗ su borron (`musepipe/blur.py`, cambio 2), normalizada con la primaria del cubo combinado
+(`stage02_xcorr_cube_stack.fits`, suma dentro de `norm_radius_px` de `psf_model.json`) y con el brillo del compañero,
+se pone en cada control con la fase del compañero y se mide igual que el: R = (con − sin) · apcorr_normrad / S,
+combinada con los mismos pesos y mediana de los controles; canales con R no finita, ≤ 0.2 o ≥ 5, interpolados. Se
+dividen `flux`, `control_spectra` y la σ empirica; `raw_flux` y `control_spectra_raw` no. Los arrays van a
+`spec_aperture_response.npz` y el QC lo declara en `extraction.response_division`. Pedirla en el modo del cubo
+combinado es un error.
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x01_perexp_response` | `false` | `true` divide por R; otro valor que no sea booleano es un error |
+| `x01_perexp_response_source_spectrum` | — | espectro de PSF fitting (`spec_psffit_object.fits`) del que sale el brillo S del compañero (flux/apcorr, mediana corrida de 81 canales, suelo del 5 % de su mediana en 8400–8900 Å); obligatorio con la respuesta (C4 corre despues de C2), con su sha en el QC |
+| `x01_perexp_response_center` | `"centroid"` (sin la clave) | de donde sale el centro de la primaria del combinado que coloca la fuente (cambio 18, 23-12). `"centroid"`: centroide de disco en 6300–9350 Å. `"companion_fit"`: la banda, el sello y el ajuste de PSF con que C1p midio al compañero; pide `companion_position_from = "psf"` y el mismo `psf_model.json` que uso C1p. Con `"centroid"` la fuente cae a ~0.3 px del compañero en los dos runs finales del 19-12. E4r lee la misma clave |
+| `x01_perexp_blur_band_A` | `[8400, 8900]` | banda en que se mide el borron de cada exposicion |
+| `x01_perexp_blur_fwhm_max_px` | `2.0` | por encima de este FWHM del borron (o sin ajuste) la exposicion toma la mediana de su noche |
+
+## D2: Resta De La Media De Los Controles (`stage_x11_calibrate.py`, cambio 4 de la re-corrida final)
+
+Sin `x11_subtract_control_mean`, D2 hace lo de siempre. Con una lista de metodos, a cada uno de ellos:
+
+- al compañero se le resta, canal a canal, la media (`nanmean`) de sus controles calibrados, antes del continuo y
+  de los sistematicos (`cont_runmed`, `cont_poly` y `sys_*` salen del flujo restado);
+- el error de esa media, SD (ddof 1) de los controles / sqrt(n) por canal y suavizado como `flux_err_stat`, va en
+  cuadratura en `flux_err_stat` y por tanto en `flux_err_total` (columnas nuevas `control_mean` y
+  `err_control_mean`; fila `control_mean` del presupuesto; cabecera `CTRLSUB`). `flux_err_emp` sigue siendo el de su etapa C (C2-C6), sin ella;
+- a cada control se le resta la media de los OTROS n − 1: su media queda en 0 y su dispersion entre controles sube
+  exactamente n/(n − 1). Esos son los `control_spectra` de `spec_calibrated_<metodo>_controls.npz` que leen E1, E2
+  y G2; los de antes van en el mismo npz (`control_spectra_before_mean_subtraction`, con `control_mean` y
+  `control_mean_err`). `continuum_bias` sale de los controles restados (~0).
+
+Un canal con flujo y menos de 2 controles finitos es un error. El QC lo declara en `control_mean_subtraction`.
+Decisiones f, 3 y 4 del plan de la re-corrida final (18-12); en los runs finales, solo `aperture` (decision 8, A2:
+los otros esquemas de la Tabla 3, como hoy).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `x11_subtract_control_mean` | — | lista de metodos de C2-C6 (p. ej. `["aperture"]`); `[]` = nada; otro valor, un metodo desconocido o repetido es un error |
+
+**El sesgo del fondo con R (cambio 6).** La fila `background_selfsub` del presupuesto de D2 dice hoy «declarado, no
+aplicado» (`x11_bkg_selfsub_frac`, el termino B, medido sin R). Si el producto de C2 de un metodo trae `RESPDIV` (C2 por
+exposicion dividido por R, cambio 3), su fila es `applied_via_response`: R se mide con la misma caja y el mismo anillo y
+corrige lo que el anillo se come de las alas; `value` va vacio y el valor declarado, si lo hay, viaja como
+`declared_value_superseded`, sin aplicarse. Sin `RESPDIV`, la fila de siempre.
+
+## E4r: Rendimiento De Hα Con La Fuente De R (`stage_h04r_response_injection.py`, cambio 5 de la re-corrida final)
+
+Etapa opcional entre E1 y E3 (`docs/spec_E4r_codex_response_injection.md`). Con C2 por exposicion, la E4 de siempre deja fuera a Aperture
+(cambio 16): mide los otros cinco esquemas sobre el cubo, inyecta el continuo de los esquemas del cubo y declara
+`methods_skipped` en su QC (su jerarquia V4, que compara con Aperture, queda `not_applicable`); pedirle Aperture en
+`h04_methods` en ese modo es un error. El rendimiento de Aperture es el de E4r. Necesita C2 por exposicion con la
+respuesta, D2 y E1. Inyecta una linea con la fuente de R en los controles de cada exposicion, combina con los pesos de
+C2, divide por la R de C2 y mide T con el filtro de E1; su error es T ⊕ q (q = R sin borron / con borron − 1 en Hα).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `h04r_apply_to_methods` | — | lista de metodos cuyo throughput E3 y G2 toman de E4r (solo `["aperture"]`); sin la clave, de E4. Sin E4r o con su `status` distinto de `pass`, E3 y G2 paran |
+| `h04r_window_A` | `[6290, 6840]` | canales donde se inyecta y se filtra |
+| `h04r_snr_grid` | `[3, 5, 10, 20]` | niveles: z × la SD del filtro sobre los controles de C2 |
+| `h04r_template_width_factors` | `[1, 2]` | FWHM de la linea y del filtro = LSF × factor (tienen que cubrir `h03_template_width_factors`) |
+| `h04r_blur_band_A` | `[6547.8, 6577.8]` | banda en que se mide q (mediana de R sin y con borron) |
+| `h04r_line_center_A` | el pico de Aperture de E1 (`peak_wave_lsf1_A`) | centro de la linea, en el eje de D2 |
+| `h04r_max_workers` | `x01_perexp_max_workers` | exposiciones en paralelo |
+
+## G2/G3: El Error De Hα Con T ⊕ q De E4r (cambio 9 de la re-corrida final)
+
+Sin knob propio: actua cuando el throughput del metodo canonico sale de E4r (`h04r_apply_to_methods`). Autor, 20-12:
+«q de E4r en G2 y G3» (en vez del 5 % declarado del plan). G2 deja en su QC `throughput_err_frac` (err / T de E4r, con
+err = T ⊕ q) y `halpha_flux_err_total` (`flux_fit_err` ⊕ `throughput_err_frac` × `flux_fit`); el throughput no divide a
+`flux_fit`, pero su error es el de la correccion que C2 ya hizo al dividir por R. G3 lo propaga: el L_acc de Hα (y el
+combinado, por el peso de Hα en la combinacion) lleva el error del ajuste en `err_stat_lo/hi` y el de T ⊕ q en
+`err_sys`, y el Monte Carlo de Ṁ muestrea ademas el flujo (despues de los sorteos de siempre). La variante V5 (M, R del
+config) no lleva ese termino. Sin E4r, G2 y G3 al bit. Una cota de Hα (de E3) no cambia: E3 ya lleva T ⊕ q.
+
+Medido en el espejo de la noche (sin escribir): 12 b, Hα 2254 ± 167 ⊕ 101 (q 4.5 %) = ± 195 (8.6 %); L_acc ± 8.3 %
+(estadistico) ± 5.1 % (sistematico); el 16–84 % de Ṁ, +1 % en dex. 42B b: nada (Hα es una cota).
+
+## E3: Throughput Al Flujo Del Umbral O Del Limite (`stage_h03_limits.py`, cambio 8 de la re-corrida final)
+
+La 2.ª auditoria (H5, 25-11) encontro que el eje `input_snr` de la tabla de E4 no esta en σ del ruido: `sigma_flux` es
+el 1 % del flujo de la inyeccion de calibracion, asi que el S/N del umbral (3.6) o del limite (4.5) cae en flujos 3–4
+veces mayores que los del umbral o del limite. Con el knob, E3 lee el throughput en el flujo inyectado, al flujo
+estadistico de cada fila (`f_stat_99`, antes de dividir por el throughput), en las unidades nativas del producto.
+`snr_for_throughput` sigue siendo el S/N del umbral o del limite; el flujo va en `throughput_source`, y el eje en el
+QC (`throughput_axis`).
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `h03_throughput_axis` | `"snr"` (sin la clave) | `"injected_flux"`: E3 interpola el throughput de E4 en `injected_flux` y el de E4r en `line_flux` |
+
+Medido en los runs del paper (sin escribir): limite de 42B b (PSF fitting) 5.301 → 5.343e-18 (+0.78 %); umbral de
+12 b (PSF fitting) 3.748 → 3.802e-18 (+1.44 %); los seis esquemas, 0.0…+1.4 %. Con E4r (Aperture por exposicion)
+no cambia: su T es plano.
+
+## C1p: Posicion Del Compañero Con La PSF De MUSE (`stage_c1p_psf_position.py`, cambio 7 de la re-corrida final)
+
+Etapa opcional tras C1 (`docs/spec_C1p_codex_psf_position.md`). Rehace la imagen residual de B3 con sus funciones
+(exige que B3 vuelva a dar la posicion de su QC a ≤ 1e-6 px) y ajusta ahi la PSF de C1 + fondo en el sello de B3.
+Escribe `stage_c1p_psf_position_qc.json`, una copia del QC de B3 con la posicion nueva del compañero. Usa la config
+resuelta de B3 (`stage01c_*`) para rehacer la imagen.
+
+| clave | por defecto | que hace |
+|---|---|---|
+| `companion_position_from` | `"b3"` (sin la clave) | `"psf"`: C1b, C2–C7, E1b, E2, E4, E4b y E4r leen el documento de C1p; si falta, paran. Con `"psf"` y ademas `x01_positions_qc` o `x03_positions_qc`, paran (ambiguo). C1 lee siempre el de B3 |
+| `c1p_stamp_half_size_px` | `stage01c_centroid_stamp_half_size` (4) | semilado del sello del ajuste |
+| `c1p_background` | `"constant"` | fondo del ajuste: `"constant"` (como B3) o `"plane"` (constante + gradiente) |
+| `c1p_max_shift_px` | `0.5` | si la PSF pone al compañero mas lejos de B3, la etapa para |
+
+No se actualizan (son de B3): la astrometria (separacion y PA), los centroides cromaticos, la fuente de campo y la
+primaria; tampoco los leen distinto E3 (separacion), G4 ni el diagnostico de halo de D2 (`unsubtracted_aperture_reference`).
+
+## G1: La Covarianza Con Los Controles Del Metodo Canonico (`scripts/run_g1.py`, cambio 14 de la re-corrida final)
+
+Sin knob propio. G1 saca la covarianza espectral (`g1_channel_covariance.npz`, la que lee G3 en
+`musepipe/models/observed.py`) de los controles del metodo canonico: `x11_canonical_method`, o `canonical_method`, del
+config del run (el mismo orden que D2; G1 corre antes que D1 y D2 y no puede leer el QC de D2). Sin ninguna de las dos,
+`psffit`, como siempre. Los ficheros son los de D1 (`spec_<metodo>_controls.npz`). El QC declara
+`covariance.controls_method`, `covariance.controls_method_source` e `inputs.controls`. Medido el 2026-12-21: n_eff/n
+0.729 (12 b) y 0.687 (42B b) con psffit, 0.740 y 0.697 con Aperture del cubo, 0.734 y 0.704 con Aperture por exposicion.
+
+## G3: El Modelo En Los Mismos Canales Que El Dato (`musepipe/models/observed.py`, cambio 19 de la re-corrida final)
+
+| Parametro | Valor por defecto | Que hace |
+|---|---|---|
+| `g3_binned_model` | `"bin_edges"` (sin la clave) | como se lleva la plantilla a los bins del ajuste binado de G3 (la puerta de bondad, `g3_gof_bin_channels`, y la calibracion de su umbral). `"bin_edges"`: la plantilla se promedia sobre bins cuyos bordes son los puntos medios entre los centros de los bins que quedan; junto a un hueco (banda telurica, bin caido) o en un bin con canales enmascarados (una ventana de linea) el modelo y el dato no cubren los mismos canales. `"same_channels"`: la plantilla se prepara en la rejilla de canales y se promedia, en cada bin, sobre los canales cuya media es el dato. Otro valor es un error |
+
+El dato binado no cambia, ni el ajuste canal a canal (el que da el tipo), ni el ajuste de atmosferas (`fit_grid_3d`, que
+sigue con la receta de siempre). Con la clave el QC de la etapa lleva `binned_model` y la calibracion `model_binning`;
+sin ella, el QC de siempre. Medido el 2026-12-27 fuera de los runs (`~/muse_sesion_20261227/bondad_mismos_canales/`,
+regla sellada): una plantilla binada como un dato y comparada consigo misma da chi2 = 0 solo con `"same_channels"`; en
+ROXs 12 b la plantilla M8 pasa de chi2_nu 3.77 (umbral 3.25, no pasa) a 2.09 (umbral 2.62, pasa); en ROXs 42B b, de 3.88
+(2.24) a 3.30 (2.09), no pasa. Los runs finales del 23-12 no llevan la clave.
 
 ## Sustraccion De Halo Espectral (musepipe C5 SGF / C6 LPM)
 

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import csv
+import functools
 import json
+import os
+import subprocess
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -15,9 +19,96 @@ def read_json(path):
         return json.load(f)
 
 
-def write_json(path, payload) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+#: Qué es un QC para el sello de `code_provenance` (auditoría 2026-11-09, procedimiento 2: ningún QC
+#: grababa el código que lo escribió): un nombre que acaba en `_qc.json` o el nombre de un QC del
+#: `stage_registry` (F1, G4 y G5 no siguen el sufijo).
+QC_SUFFIX = "_qc.json"
+CODE_PROVENANCE_KEY = "code_provenance"
+
+
+@functools.lru_cache(maxsize=1)
+def _registry_qc_names() -> frozenset:
+    from .stage_registry import STAGES
+
+    return frozenset(Path(p).name for stage in STAGES for p in (stage.qc_paths or ()))
+
+
+def is_qc_path(path) -> bool:
+    name = Path(path).name
+    return name.endswith(QC_SUFFIX) or name in _registry_qc_names()
+
+
+def stamp_code_provenance(path, payload):
+    """`payload` con `code_provenance` si `path` es un QC y `payload` un dict; si no, `payload` tal cual.
+
+    Devuelve una copia: el dict del llamador no cambia. El sello es el del código que escribe AHORA, así
+    que un QC que se lee, se modifica y se reescribe queda con el último código que lo escribió.
+    """
+    if isinstance(payload, dict) and is_qc_path(path):
+        return {**payload, CODE_PROVENANCE_KEY: code_provenance()}
+    return payload
+
+
+@functools.lru_cache(maxsize=1)
+def code_provenance() -> dict:
+    """El código que corre: versión de musepipe, commit y si el árbol tiene cambios sin commit.
+
+    Se lee una vez por proceso del checkout (o worktree) que contiene este paquete. Fuera de un
+    checkout de git, `git_commit` y `git_dirty` son None: no se inventan.
+    """
+    from . import __version__
+
+    root = Path(__file__).resolve().parents[1]
+
+    def _git(*args, timeout):
+        try:
+            return subprocess.run(
+                ["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout, check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    commit = (_git("rev-parse", "HEAD", timeout=10) or "").strip() or None
+    status = _git("status", "--porcelain", "--untracked-files=no", timeout=30) if commit else None
+    dirty = None if status is None else bool(status.strip())
+    return {"musepipe_version": __version__, "git_commit": commit, "git_dirty": dirty, "code_root": str(root)}
+
+
+def write_text_atomic(path, text: str) -> None:
+    """Escribe `text` de forma que quien lea vea el fichero viejo o el nuevo, nunca uno a medias.
+
+    Escribe a un temporal en el mismo directorio, lo sincroniza y lo cambia por el destino con
+    `os.replace`. Si el destino es un enlace simbólico se escribe en su destino (como hacía `open`),
+    y si ya existía conserva sus permisos. Si algo falla, el fichero anterior queda intacto.
+    """
+    target = Path(os.path.realpath(path))
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, target.stat().st_mode & 0o7777)
+        except FileNotFoundError:
+            pass
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def write_json(path, payload, *, indent=2, default=None, sort_keys=False, trailing_newline=False) -> None:
+    """JSON atómico (`write_text_atomic`); un QC (`is_qc_path`) lleva `code_provenance` (`stamp_code_provenance`).
+
+    Los argumentos de formato dan el mismo texto que los `json.dumps(...)` que sustituye.
+    """
+    payload = stamp_code_provenance(path, payload)
+    text = json.dumps(payload, indent=indent, default=default, sort_keys=sort_keys)
+    write_text_atomic(path, text + ("\n" if trailing_newline else ""))
 
 
 def write_csv(path, rows, fieldnames=None) -> None:

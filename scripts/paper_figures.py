@@ -24,6 +24,12 @@ literatura seria inventar la comparacion que la figura existe para hacer.
 `teff_corner` necesita los directorios de `scripts/teff_bayes.py ajusta` con las
 cadenas (`--teff-chains DIR`, repetible: uno por rejilla). No son productos de la
 cadena y no viven en runs/, asi que no hay directorio por defecto: sin ellos para.
+
+Desde la decisión 5 del autor (2026-11-05), las cifras del paper son las del peso por banda (`--banda-una-vez`):
+salen de las mismas carpetas dentro del conjunto con peso de `scripts/cadenas_con_peso.py`
+(~/muse_sesion_20261105/cadenas_con_peso/<la ruta de siempre bajo el home>), y las carpetas de siempre dan la
+forma sin peso, que el paper da entre paréntesis donde cambia. Un conjunto que mezcle las dos formas hace parar el
+script (`teff_bayes.forma_peso`).
 """
 from __future__ import annotations
 
@@ -969,6 +975,7 @@ def hbeta_limit(objetos, out: Path, metodo="psffit", media_ventana_A=45.0):
             # (con el limite del 99 % de G2 v4, que es de filtro adaptado, el cociente
             # sale por el lado menos restrictivo). Hasta el 2026-10-12 era el del
             # ajuste gaussiano, un 5 % menor en ROXs 12 b.
+            _sin_factor_linea()                       # cambio 10: sin el factor de la noche mala
             f_ha = float(ha["flux_direct"])
             esperado = f_ha / CASO_B_HA_HB
             perfil = base + _gaussiana(w[cerca], centro, esperado * escala * 1e18, lsf)
@@ -1298,6 +1305,13 @@ def injection_throughput(objetos, out: Path):
 # Fig. mdot_mass_plane — las dos restricciones en el plano Mdot-masa
 # --------------------------------------------------------------------------
 
+def _sin_factor_linea() -> None:
+    """Cambio 10 de la re-corrida final: `MUSE_FACTOR_LINEA` (la corrección de la noche mala de ROXs 12 b, 2026-12-02)
+    ya no existe; la lleva la cadena. Con la variable puesta, error (`suelo_cromosferico.sin_factor_linea`)."""
+    from scripts import suelo_cromosferico as sc
+    sc.sin_factor_linea()
+
+
 def _mdot_de_este_trabajo(obj: Objeto) -> dict:
     """La medida o el limite de Mdot del objeto, leidos de G3/E3."""
     cfg = obj.config
@@ -1321,8 +1335,8 @@ def _mdot_de_este_trabajo(obj: Objeto) -> dict:
         if fila:
             lo = _o_nan(fila["err_stat_lo"])
             hi = _o_nan(fila["err_stat_hi"])
-        return {"masa_mjup": masa_mjup, "mdot": float(mdot), "limite": False,
-                "lo": lo, "hi": hi}
+        _sin_factor_linea()                  # cambio 10: el Mdot de G3, sin el factor de la noche mala
+        return {"masa_mjup": masa_mjup, "mdot": float(mdot), "limite": False, "lo": lo, "hi": hi}
 
     # Sin medida: el limite superior de E3 en el metodo canonico de D2, en la
     # fila `method` (no `combined_final`, que agrega los seis). Se cita la
@@ -1589,12 +1603,37 @@ def _cadena_mdot(phys, f_obs_cgs, av):
     return lha, lacc, mdot
 
 
+def flujo_halpha_de_g3(obj: Objeto, linea: dict) -> tuple[float, str]:
+    """El flujo de Halpha con el que G3 calcula L_acc en una deteccion (unidad de G2) y su fuente.
+
+    Lo dice el QC de G3 (`halpha_flux_source`): desde el 2026-11-20 (decision del autor,
+    auditoria T1) el ajuste gaussiano de G2 (`flux_fit`); antes, y si G2 no trae ajuste, la
+    integracion directa (`flux_direct`). Se lee del QC y no se supone, para que la curva de Mdot
+    caiga sobre el numero publicado con cualquier G3; sin la clave en el QC, la regla de G3.
+    Hasta el 2026-11-22 este script leia siempre `flux_direct` (lectura de la re-corrida, §5.3).
+    """
+    declarado = str((obj.qc("stage_g3_qc.json") or {}).get("halpha_flux_source") or "")
+    try:
+        ajuste = float(linea.get("flux_fit", "nan"))
+    except (TypeError, ValueError):
+        ajuste = float("nan")
+    if declarado.startswith("G2 Gaussian fit"):
+        return float(linea["flux_fit"]), "G2 flux_fit (Gaussian fit, the flux of G3)"
+    if declarado.startswith("G2 direct integration"):
+        return float(linea["flux_direct"]), "G2 flux_direct (direct integration, the flux of this G3)"
+    if declarado:
+        raise SystemExit(f"{obj.nombre}: G3 declara una fuente de Halpha que no es de G2: {declarado!r}")
+    if np.isfinite(ajuste) and ajuste > 0:
+        return ajuste, "G2 flux_fit (Gaussian fit; G3 QC without halpha_flux_source)"
+    return float(linea["flux_direct"]), "G2 flux_direct (no fit; G3 QC without halpha_flux_source)"
+
+
 def _entrada_extincion(obj: Objeto) -> dict:
     """Flujo observado y Mdot publicado del objeto, con su naturaleza.
 
-    Deteccion: el flujo que consume G3 (`flux_direct` de la tabla de lineas de
-    G2) y su `mdot_p50_msun_yr`, que es la MEDIANA del Monte Carlo -- por eso el
-    anclaje le da holgura y al limite no.
+    Deteccion: el flujo que consume G3 (`flujo_halpha_de_g3`: el ajuste gaussiano de
+    G2 desde el 2026-11-20) y su `mdot_p50_msun_yr`, que es la MEDIANA del Monte Carlo
+    -- por eso el anclaje le da holgura y al limite no.
     Limite: el `f_lim_observed` de E3 en el metodo canonico y su `mdot`, que es
     valor puntual y tiene que caer exacto.
     """
@@ -1613,22 +1652,23 @@ def _entrada_extincion(obj: Objeto) -> dict:
     propio = _mdot_de_este_trabajo(obj)
     if not propio["limite"]:
         mdot_pub = propio["mdot"]
-        # DOS flujos, a proposito. `f_obs` es el que consume G3 (integracion
-        # directa de G2) y es el unico con el que la curva de Mdot cae sobre el
-        # numero publicado. `f_mf` es el del filtro adaptado de E1, que es el
+        # DOS flujos, a proposito. `f_obs` es el que consume G3 (el que declara
+        # su QC) y es el unico con el que la curva de Mdot cae sobre el numero
+        # publicado. `f_mf` es el del filtro adaptado de E1, que es el
         # estimador con el que se mide el LIMITE del otro objeto: comparar
-        # contrastes exige el mismo estimador en los dos lados, y los dos
-        # difieren un 26 % en este objeto.
+        # contrastes exige el mismo estimador en los dos lados.
         linea = next(r for r in obj.filas("g2_line_measurements.csv") if r["name"] == "Halpha")
         det = next(r for r in obj.filas("halpha_detection_by_method.csv")
                    if r["method"] == canonico)
-        return {"phys": phys, "f_obs": float(linea["flux_direct"]) * escala,
+        f_g3, fuente = flujo_halpha_de_g3(obj, linea)
+        _sin_factor_linea()                  # cambio 10: el flujo de la cadena, sin el factor de la noche mala
+        return {"phys": phys, "f_obs": f_g3 * escala, "f_obs_fuente": fuente,
                 "f_mf": float(det["matched_flux"]) * escala,
                 "mdot_pub": float(mdot_pub), "limite": False, "tol": 0.05}
     fila = next(L for L in h03["limits"] if L["method"] == canonico)
     f_lim = float(fila["f_lim_observed"])
-    return {"phys": phys, "f_obs": f_lim, "f_mf": f_lim,
-            "mdot_pub": float(fila["mdot"]), "limite": True, "tol": 1e-6}
+    return {"phys": phys, "f_obs": f_lim, "f_obs_fuente": "E3 f_lim_observed (99 %, canonical method)",
+            "f_mf": f_lim, "mdot_pub": float(fila["mdot"]), "limite": True, "tol": 1e-6}
 
 
 def extinction(objetos, out: Path, av_max=6.0, dav_max=3.0):
@@ -1823,11 +1863,13 @@ def nir_spectra(objetos, out: Path, paso=0.75):
 # Figs. companion_type_nir y companion_type_combined — la Fig. 5 con el IR
 # --------------------------------------------------------------------------
 
-def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5)):
+def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, xlim=(-1.0, 14.5), av_fija=True):
     """La Fig. 5 (`companion_type`) para el ajuste de plantillas de `scripts/tipo_ir_plantillas.py` a la A_V
     adoptada (la del apéndice B y la Tabla B.1): una curva por biblioteca, con su Δχ² respecto de su propio
     mínimo dividido por el χ²_ν mínimo del ajuste conjunto. El ajuste se rehace aquí con la misma función
-    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia."""
+    que fija la Tabla B.1 (`ajuste`, comprobada por `tests/test_tipo_ir_plantillas.py`), no se copia.
+    `av_fija=False` (2026-11-11): el mismo ajuste con A_V libre; el título de cada panel da entonces también la A_V
+    de la mejor plantilla."""
     from musepipe.constants import spt_code as _codigo
     from scripts import tipo_ir_plantillas as tp
 
@@ -1835,7 +1877,7 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
     fig, axes = plt.subplots(1, n, figsize=(ANCHO_DOBLE_IN, 2.35), sharey=True, squeeze=False)
     axes = axes[0]
     for i, obj in enumerate(objetos):
-        r = tp.ajuste(obj.slug, modo, av_fija=True)
+        r = tp.ajuste(obj.slug, modo, av_fija=av_fija)
         ax = axes[i]
         for j, (lib, prueba) in enumerate(r["bibliotecas"].items()):
             familia = tp.FAMILIAS[lib]
@@ -1862,7 +1904,8 @@ def _companion_type_plantillas(objetos, out: Path, modo: str, etiqueta_y: str, x
         ax.set_xticks(ticks)
         ax.set_xticklabels(["M0", "M2", "M4", "M6", "M8", "L0", "L2", "L4"])
         ax.set_xlabel("Spectral type")
-        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}", pad=3)
+        ax.set_title(f"{obj.nombre}: best {r['tipo']['spt']}"
+                     + ("" if av_fija else f", $A_V$ = {r['tipo']['av']:.1f} mag"), pad=3)
         # solo las bibliotecas: los marcadores huecos y la línea de Δχ² = 1 los explica el pie
         ax.legend(loc="upper left", handlelength=1.4, fontsize=6.5, labelspacing=0.25, borderaxespad=0.3)
     axes[0].set_ylabel(etiqueta_y)
@@ -1879,6 +1922,13 @@ def companion_type_nir(objetos, out: Path):
 def companion_type_combined(objetos, out: Path):
     """La Fig. 5 con MUSE y los espectros J/H/K publicados juntos."""
     _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)")
+
+
+def companion_type_joint(objetos, out: Path):
+    """La Fig. 5 del paper desde el 2026-11-11 (pedido del autor: el ajuste conjunto en todo): MUSE y los espectros
+    J/H/K juntos, como `companion_type_combined`, pero con A_V LIBRE (una sola para todos los espectros)."""
+    _companion_type_plantillas(objetos, out, "combinado", r"$\Delta\chi^2/\chi^2_{\nu,\min}$ (MUSE + near-IR)",
+                               av_fija=False)
 
 
 # --------------------------------------------------------------------------
@@ -1918,9 +1968,9 @@ def _series_corner(cadenas, slug):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if d["slug"] != slug or not tb._de_la_tabla(d) or d.get("av_fija") is not None:
-            continue
+    suyas = [d for d in tb._carga(cadenas) if d["slug"] == slug and tb._de_la_tabla(d) and d.get("av_fija") is None]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} en {cadenas}")   # nunca las dos formas del peso por banda
+    for d in suyas:
         rejilla = d.get("rejilla", "btsettl")
         if rejilla in series:
             raise SystemExit(f"dos cadenas con prior de {slug} y {rejilla} en {cadenas}: pasa una sola muestra")
@@ -1937,11 +1987,12 @@ def _series_corner_datos(cadenas, slug, rejilla="btsettl"):
 
     entrada = tb.entrada_margen(slug)
     series = {}
-    for d in tb._carga(cadenas):
-        if (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
-                or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
-                or d.get("r_analisis", 500) != 500 or tb._es_variante(d)):
-            continue
+    suyas = [d for d in tb._carga(cadenas)
+             if not (d["slug"] != slug or d["modo"] != "libre" or d.get("av") != "primaria" or d.get("verdad")
+                     or d.get("av_fija") is not None or d.get("rejilla", "btsettl") != rejilla
+                     or d.get("r_analisis", 500) != 500 or tb._es_variante(d))]
+    tb.forma_peso(suyas, f"las cadenas con prior de {slug} y {rejilla} en {cadenas}")   # nunca las dos formas del peso
+    for d in suyas:
         datos = d.get("datos", "todo")
         if datos in series:
             raise SystemExit(f"dos cadenas con prior de {slug}, {rejilla} y datos {datos} en {cadenas}")
@@ -2049,6 +2100,7 @@ FIGURAS = {
     "nir_spectra": nir_spectra,
     "companion_type_nir": companion_type_nir,
     "companion_type_combined": companion_type_combined,
+    "companion_type_joint": companion_type_joint,
     "teff_corner": teff_corner,
     "teff_corner_data": teff_corner_data,
     "teff_corner_data_ames_cond": teff_corner_data_ames_cond,

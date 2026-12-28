@@ -39,6 +39,31 @@ def suelo(teff_k: float) -> float:
     return MANARA13["A"] * math.log10(teff_k) + MANARA13["B"]
 
 
+#: La variable de la corrección de la noche mala de ROXs 12 b, que ya no existe (cambio 10 de la re-corrida final).
+FACTOR_LINEA_ENV = "MUSE_FACTOR_LINEA"
+
+
+class FactorLineaError(RuntimeError):
+    """`MUSE_FACTOR_LINEA` está puesta y ya no existe."""
+
+
+def sin_factor_linea() -> None:
+    """Para si `MUSE_FACTOR_LINEA` está puesta (y no vacía): la variable ya no existe (cambio 10 de la re-corrida final).
+
+    De 2026-12-02 a la re-corrida, la corrección de la noche mala de ROXs 12 b (la línea del PSF fit / 0.95556: la noche
+    mala reparte la luz del compañero más allá del modelo de PSF del cubo) vivía solo en esta variable, que multiplicaba
+    el flujo de la línea detectada por f y L_acc y Ṁ por f^a en los scripts del paper. Con C2 por exposición dividida
+    por R (cambios 1–3) la corrección la lleva la cadena, con las mismas exposiciones y pesos, y aplicarla además la
+    contaría dos veces (plan de la re-corrida, punto e). Sin la variable, las cifras salen de la cadena; con ella, este
+    error, nunca un factor en silencio."""
+    import os
+    valor = os.environ.get(FACTOR_LINEA_ENV, "")
+    if valor.strip():
+        raise FactorLineaError(
+            f"`{FACTOR_LINEA_ENV}` = {valor!r}: la variable ya no existe (cambio 10 de la re-corrida final). La corrección "
+            "de la noche mala de ROXs 12 b la lleva la cadena (C2 por exposición dividida por R); quita la variable.")
+
+
 def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
     """L_acc de la Hα (L_sol) del run, con la relación estelar, y si es medida o cota.
 
@@ -49,6 +74,7 @@ def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
     from musepipe.config import load_run_config
     from musepipe.stages.stage_h03_limits import L_SUN_ERG_S, lacc_lsun_from_lha
     root = ROOT if root is None else Path(root)
+    sin_factor_linea()      # cambio 10: la corrección de la noche mala la lleva la cadena
     rd = root / "runs" / run_id / "stages"
     g3 = json.loads((rd / "stage_g3_qc.json").read_text())
     if g3.get("mdot_label") != "upper_limit":

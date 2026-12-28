@@ -64,7 +64,7 @@ class ClasificaTests(unittest.TestCase):
     def test_entra(self):
         e = self.m.entra
         self.assertTrue(e(_json(), de_variantes=False))
-        self.assertFalse(e(_json(banda_una_vez=True), de_variantes=False))     # una variante no es una referencia
+        self.assertTrue(e(_json(banda_una_vez=True), de_variantes=False))      # el peso es la forma de referencia
         self.assertTrue(e(_json(banda_una_vez=True, pendiente_ir=0.3), de_variantes=True))
         self.assertTrue(e(_json(quita_ir=["NIFS_J"]), de_variantes=True))
         self.assertFalse(e(_json(banda_una_vez=True, cov_banda=True), de_variantes=True))   # otra variante

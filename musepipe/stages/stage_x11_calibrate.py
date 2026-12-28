@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import warnings
 
 import numpy as np
 
@@ -107,6 +108,8 @@ class StageX11Product:
     star: CalibratedProduct | None = None
     #: controles por metodo en la escala calibrada, los que consumen E1/E2/G2
     controls: dict[str, np.ndarray] = field(default_factory=dict)
+    #: la resta de la media de los controles, por metodo (`x11_subtract_control_mean`)
+    control_mean: dict[str, "ControlMeanSubtraction"] = field(default_factory=dict)
 
 
 def _finite_or_none(value):
@@ -535,13 +538,15 @@ def _telluric_sys(wave, flux, corrections):
 
 
 def _error_budget_rows(flux_err_stat, sys_fluxcal, sys_psf, sys_sky, sys_telluric, sys_continuum,
-                       corrections, sys_fluxcal_declared=None):
+                       corrections, sys_fluxcal_declared=None, control_mean_err=None,
+                       response_division=None):
     rows = [
         {
             "term": "stat",
             "type": "per_channel",
             "median": _finite_or_none(np.nanmedian(flux_err_stat)),
-            "source": "max(flux_err, flux_err_emp) smoothed",
+            "source": ("max(flux_err, flux_err_emp) smoothed" if control_mean_err is None
+                       else "max(flux_err, flux_err_emp) smoothed, + err_control_mean in quadrature"),
         },
         {
             "term": "psf",
@@ -595,29 +600,65 @@ def _error_budget_rows(flux_err_stat, sys_fluxcal, sys_psf, sys_sky, sys_telluri
     # El sesgo del fondo local viaja SIEMPRE, medido o no: si no se ha medido para
     # este run, la fila lo dice. Un termino ausente se lee como inexistente.
     medido = corrections.bkg_selfsub_frac is not None
-    rows.append({
-        "term": "background_selfsub",
-        "type": "bias_declared_not_applied",
-        "value": (None if not medido else float(corrections.bkg_selfsub_frac)),
-        "median": None,
-        "source": (corrections.bkg_selfsub_source or
-                   ("" if medido else "NO MEDIDO para este run")),
-        "note": (
-            "SESGO con signo, no un error simetrico: el anillo de fondo se come parte de las "
-            "alas de la compañera y el flujo sale CORTO. La apcorr no lo corrige (corrige "
-            "perdidas de apertura, no lo que el fondo resta). NO se pliega en `flux_err_total` "
-            "ni se aplica al flujo: hacerlo moveria decisiones congeladas. La LINEA ya lo lleva "
-            "absorbido por el throughput de E4, que se mide con el mismo fondo; el CONTINUO no "
-            "tiene equivalente. Medido por inyeccion-recuperacion: -3.5 % (ROXs 12 b) y -1.6 % "
-            "(ROXs 42B b) al radio en produccion "
-            "(docs/2026-09-12_como_se_elige_el_radio_del_anillo.md)."
-            if medido else
-            "SESGO del fondo local sobre el continuo de la compañera, sin medir para este run. "
-            "Se declara en vez de omitirse: un termino ausente se lee como inexistente. Se mide "
-            "con `scripts/m_elige_r_out.py` (termino B) y se declara en "
-            "`x11_bkg_selfsub_frac`."
-        ),
-    })
+    if response_division:
+        # Cambio 6 de la re-corrida final: con C2 por exposicion dividido por R(λ)
+        # (cabecera RESPDIV del producto de C2) el sesgo queda corregido.
+        fila = {
+            "term": "background_selfsub",
+            "type": "applied_via_response",
+            "value": None,
+            "median": None,
+            "source": f"C2: RESPDIV={response_division} (spec_aperture_response.npz)",
+            "note": (
+                "SESGO corregido por R(λ) de C2 por exposicion (cambio 3 de la re-corrida final): R se "
+                "mide con una fuente con la imagen y el brillo del compañero puesta en los controles y "
+                "medida con la MISMA caja y el MISMO anillo, asi que lo que el anillo se come de las alas "
+                "del compañero se lo come tambien de la fuente, y dividir por R lo corrige, en el continuo "
+                "y en la linea. El termino B no se vuelve a medir."
+            ),
+        }
+        if medido:
+            fila["declared_value_superseded"] = float(corrections.bkg_selfsub_frac)
+            fila["declared_source"] = corrections.bkg_selfsub_source
+            fila["note"] += (" El valor de `x11_bkg_selfsub_frac` se midio sin R (cubo combinado) y "
+                             "no se aplica.")
+        rows.append(fila)
+    else:
+        rows.append({
+            "term": "background_selfsub",
+            "type": "bias_declared_not_applied",
+            "value": (None if not medido else float(corrections.bkg_selfsub_frac)),
+            "median": None,
+            "source": (corrections.bkg_selfsub_source or
+                       ("" if medido else "NO MEDIDO para este run")),
+            "note": (
+                "SESGO con signo, no un error simetrico: el anillo de fondo se come parte de las "
+                "alas de la compañera y el flujo sale CORTO. La apcorr no lo corrige (corrige "
+                "perdidas de apertura, no lo que el fondo resta). NO se pliega en `flux_err_total` "
+                "ni se aplica al flujo: hacerlo moveria decisiones congeladas. La LINEA ya lo lleva "
+                "absorbido por el throughput de E4, que se mide con el mismo fondo; el CONTINUO no "
+                "tiene equivalente. Medido por inyeccion-recuperacion: -3.5 % (ROXs 12 b) y -1.6 % "
+                "(ROXs 42B b) al radio en produccion "
+                "(docs/2026-09-12_como_se_elige_el_radio_del_anillo.md)."
+                if medido else
+                "SESGO del fondo local sobre el continuo de la compañera, sin medir para este run. "
+                "Se declara en vez de omitirse: un termino ausente se lee como inexistente. Se mide "
+                "con `scripts/m_elige_r_out.py` (termino B) y se declara en "
+                "`x11_bkg_selfsub_frac`."
+            ),
+        })
+    if control_mean_err is not None:
+        rows.append({
+            "term": "control_mean",
+            "type": "per_channel_in_stat",
+            "median": _finite_or_none(np.nanmedian(control_mean_err)),
+            "source": "D2: SD of the calibrated controls / sqrt(n), smoothed like flux_err_stat",
+            "note": (
+                "Error de la media de los controles restada al flujo (`x11_subtract_control_mean`, "
+                "decision 3 del plan de la re-corrida final). Ya esta dentro de flux_err_stat y de "
+                "flux_err_total; esta fila solo dice su tamaño."
+            ),
+        })
     return rows
 
 
@@ -630,11 +671,17 @@ def calibrate_spectrum_product(
     continuum_window_A: float = 80.0,
     continuum_poly_deg: int = 5,
     error_smooth_channels: int = 21,
+    control_mean=None,
 ):
+    # `control_mean`: un `ControlMeanSubtraction` (cambio 4 de la re-corrida final) o None.
     already = audit_already_applied(product, corrections)
     wave = apply_wavelength_correction(product.wave_A, corrections)
     scale = float(corrections.flux_scale)
     flux = np.asarray(product.flux, dtype=np.float64) * scale
+    if control_mean is not None:
+        # Menos la media de los controles calibrados, canal a canal, ANTES del
+        # continuo y de los sistematicos: asi describen el flujo que se entrega.
+        flux = flux - np.asarray(control_mean.mean, dtype=np.float64)
     flux_err_scaled = np.asarray(product.flux_err, dtype=np.float64) * abs(scale)
     flux_err_emp_scaled = np.asarray(product.flux_err_emp, dtype=np.float64) * abs(scale)
     flux_err_stat = conservative_stat_error(
@@ -642,6 +689,11 @@ def calibrate_spectrum_product(
         flux_err_emp_scaled,
         smooth_channels=error_smooth_channels,
     )
+    err_control_mean = None
+    if control_mean is not None:
+        # El error de la media restada, en cuadratura (decision 3).
+        err_control_mean = np.asarray(control_mean.mean_err, dtype=np.float64)
+        flux_err_stat = np.sqrt(flux_err_stat**2 + err_control_mean**2)
     good_cont = _continuum_good_mask(product, wave, flux)
     min_pixels = max(5, min(15, int(np.count_nonzero(good_cont))))
     cont_runmed = continuum_running_median(
@@ -689,6 +741,10 @@ def calibrate_spectrum_product(
     header["ERRTOT"] = "stat+sys"
     header["CONTRUN"] = float(continuum_window_A)
     header["CONTPOL"] = int(continuum_poly_deg)
+    if control_mean is not None:
+        header["CTRLSUB"] = True
+        header["CTRLN"] = int(control_mean.n_controls_max)
+        header["CTRLERR"] = "err_control_mean in flux_err_stat"
 
     extra = dict(product.extra_columns or {})
     extra.update(
@@ -705,6 +761,9 @@ def calibrate_spectrum_product(
             "sys_telluric": sys_telluric,
         }
     )
+    if control_mean is not None:
+        extra["control_mean"] = np.asarray(control_mean.mean, dtype=np.float64)
+        extra["err_control_mean"] = err_control_mean
     calibrated = SpectrumProduct(
         wave_A=wave,
         flux=flux,
@@ -743,6 +802,9 @@ def calibrate_spectrum_product(
         sys_continuum,
         corrections,
         sys_fluxcal_declared=sys_fluxcal_declared,
+        control_mean_err=err_control_mean,
+        # C2 por exposicion dividido por R lo declara en su cabecera (cambio 3): el sesgo del fondo queda corregido.
+        response_division=(str(product.header.get("RESPDIV")) if product.header.get("RESPDIV") else None),
     )
     return CalibratedProduct(
         method=method,
@@ -924,6 +986,211 @@ def calibrate_control_spectra(stage_dir, method, *, flux_scale=1.0):
     return controls * float(flux_scale)
 
 
+# Cambio 4 de la re-corrida final (plan del 18-12, decisiones f, 3 y 4 del autor):
+# al compañero se le resta, canal a canal, la media de sus controles calibrados;
+# el error de esa media va en cuadratura a su error estadistico; y a cada control
+# se le resta la media de los OTROS, para que objeto y controles lleven el mismo
+# tratamiento (regla del ruido). El prototipo es
+# `~/muse_lote_20261217_cero42bb/prepara.py`, que restaba solo al compañero y
+# sobre el producto ya escrito.
+SUBTRACT_CONTROL_MEAN_KEY = "x11_subtract_control_mean"
+#: bandas en las que el QC resume la media restada y su error
+CONTROL_MEAN_SUMMARY_BANDS_A = (
+    (4800.0, 5700.0), (6300.0, 6800.0), (6547.8, 6577.8), (8400.0, 8900.0),
+)
+
+
+class ControlMeanSubtractionError(ValueError):
+    """`x11_subtract_control_mean` mal puesto, o controles con los que no se puede restar."""
+
+
+def control_mean_methods(cfg) -> tuple[str, ...]:
+    """Los metodos a los que D2 resta la media de sus controles; () si el knob no esta.
+
+    Es una lista de metodos y no un booleano porque la decision 8 del plan (A2)
+    deja los otros esquemas de la Tabla 3 tratados como hoy: en los runs finales
+    se resta solo a `aperture`. Cualquier otra cosa es un error, no un apagado.
+    """
+
+    raw = cfg.get(SUBTRACT_CONTROL_MEAN_KEY)
+    if raw is None:
+        return ()
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, (list, tuple)):
+        raise ControlMeanSubtractionError(
+            f"`{SUBTRACT_CONTROL_MEAN_KEY}` es una lista de metodos (p. ej. [\"aperture\"]), no {raw!r}."
+        )
+    out = []
+    for method in raw:
+        if not isinstance(method, str) or method not in METHOD_ORDER:
+            raise ControlMeanSubtractionError(
+                f"`{SUBTRACT_CONTROL_MEAN_KEY}`: {method!r} no es un metodo de C2-C6 ({list(METHOD_ORDER)})."
+            )
+        if method in out:
+            raise ControlMeanSubtractionError(f"`{SUBTRACT_CONTROL_MEAN_KEY}`: {method!r} esta dos veces.")
+        out.append(method)
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class ControlMeanSubtraction:
+    """La resta de la media de los controles de un metodo, en la escala calibrada."""
+
+    #: media de los controles calibrados por canal: lo que se le resta al compañero
+    mean: np.ndarray
+    #: su error, SD/sqrt(n) por canal, suavizado como `flux_err_stat`
+    mean_err: np.ndarray
+    #: el mismo error sin suavizar
+    mean_err_unsmoothed: np.ndarray
+    #: cada control menos la media de los otros n - 1 (NaN donde el control lo era)
+    controls: np.ndarray
+    #: los controles calibrados de entrada
+    controls_before: np.ndarray
+    #: controles finitos por canal
+    n_controls: np.ndarray
+
+    @property
+    def n_controls_max(self) -> int:
+        return int(np.max(self.n_controls)) if self.n_controls.size else 0
+
+
+def subtract_control_mean(controls, *, smooth_channels=21) -> ControlMeanSubtraction:
+    """Media de unos controles calibrados, su error y cada control menos la media de los otros.
+
+    La media es `np.nanmean`, la misma operacion que el prototipo, para que el
+    compañero restado salga igual al bit. Cada control i pasa a
+    c_i - (S - c_i)/(n - 1), con S la suma de los n finitos del canal: la media
+    de los resultantes es 0 y su dispersion ENTRE controles sube exactamente
+    n/(n - 1), porque S/(n - 1) es comun a todos (decision 4: conservadora en
+    ~1.5 % frente al +1.6 % del ruido real del compañero). El error de la media
+    es la SD (ddof = 1) de los controles sobre sqrt(n), sin robustez: es el error
+    de una media simple, que tampoco la tiene; se suaviza con la misma mediana
+    corrida que `flux_err_stat`. Un canal con menos de 2 controles finitos queda
+    sin error (NaN) y sus controles en NaN.
+    """
+
+    c = np.asarray(controls, dtype=np.float64)
+    if c.ndim != 2 or c.shape[0] < 2:
+        raise ControlMeanSubtractionError(
+            f"hacen falta al menos 2 controles en un array (n_controles, n_canales); llego {c.shape}."
+        )
+    finite = np.isfinite(c)
+    n = finite.sum(axis=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mean = np.nanmean(c, axis=0)
+        sd = np.nanstd(c, axis=0, ddof=1)
+    zeros = np.where(finite, c, 0.0)
+    total = zeros.sum(axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        err = np.where(n >= 2, sd / np.sqrt(n), np.nan)
+        others = (total[None, :] - zeros) / (n[None, :] - 1)
+        out = np.where(finite & (n[None, :] >= 2), c - others, np.nan)
+    mean = np.where(n >= 1, mean, np.nan)
+    return ControlMeanSubtraction(
+        mean=mean,
+        mean_err=median_filter_1d(err, smooth_channels),
+        mean_err_unsmoothed=err,
+        controls=out,
+        controls_before=c,
+        n_controls=n,
+    )
+
+
+def _control_mean_subtractions(methods, products, controls, *, smooth_channels):
+    """`{metodo: ControlMeanSubtraction}` para los metodos pedidos, comprobados contra su producto."""
+
+    out = {}
+    for method in methods:
+        if method not in products:
+            raise ControlMeanSubtractionError(f"`{SUBTRACT_CONTROL_MEAN_KEY}`: no hay producto de {method!r}.")
+        arr = controls.get(method)
+        if arr is None:
+            raise ControlMeanSubtractionError(
+                f"`{SUBTRACT_CONTROL_MEAN_KEY}`: {method!r} no tiene controles "
+                f"({_RAW_CONTROL_NPZ.get(method)} sin `control_spectra`)."
+            )
+        flux = np.asarray(products[method].flux, dtype=np.float64)
+        if arr.ndim != 2 or arr.shape[1] != flux.size:
+            raise ControlMeanSubtractionError(
+                f"{method}: controles {arr.shape} y espectro de {flux.size} canales no casan."
+            )
+        cm = subtract_control_mean(arr, smooth_channels=smooth_channels)
+        sin = np.isfinite(flux) & ~(np.isfinite(cm.mean) & np.isfinite(cm.mean_err_unsmoothed))
+        if np.any(sin):
+            raise ControlMeanSubtractionError(
+                f"{method}: {int(sin.sum())} canales con flujo y con menos de 2 controles finitos; "
+                "no hay media que restar (ni su error)."
+            )
+        out[method] = cm
+    return out
+
+
+def _control_mean_qc(methods, subtractions, calibrated, *, smooth_channels):
+    """Bloque `control_mean_subtraction` del QC de D2."""
+
+    if not methods:
+        return f"no (`{SUBTRACT_CONTROL_MEAN_KEY}` no esta puesto)"
+    by_method = {}
+    for method in methods:
+        cm = subtractions[method]
+        prod = calibrated[method].product
+        wave = np.asarray(prod.wave_A, dtype=np.float64)
+        flux_ok = np.isfinite(np.asarray(prod.flux, dtype=np.float64))
+        stat = np.asarray(prod.extra_columns["flux_err_stat"], dtype=np.float64)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            before = np.sqrt(stat**2 - cm.mean_err**2)
+            increase = stat / before - 1.0
+            ratio = cm.mean_err / before
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            sd_before = np.nanstd(cm.controls_before, axis=0, ddof=1)
+            sd_after = np.nanstd(cm.controls, axis=0, ddof=1)
+            mean_after = np.nanmean(cm.controls, axis=0)
+        n_ok = cm.n_controls[flux_ok]
+        bandas = {}
+        for lo, hi in CONTROL_MEAN_SUMMARY_BANDS_A:
+            sel = flux_ok & (wave >= lo) & (wave <= hi)
+            bandas[f"{lo:g}-{hi:g}"] = {
+                "mean_subtracted_median": _finite_or_none(np.nanmedian(cm.mean[sel])) if np.any(sel) else None,
+                "mean_err_over_stat_median": _finite_or_none(np.nanmedian(ratio[sel])) if np.any(sel) else None,
+            }
+        by_method[method] = {
+            "n_controls_max": cm.n_controls_max,
+            "n_controls_min_where_flux": int(n_ok.min()) if n_ok.size else None,
+            "by_band_A": bandas,
+            "flux_err_stat_increase_median": _finite_or_none(np.nanmedian(increase[flux_ok])),
+            "controls_mean_after_max_abs_over_sd": _finite_or_none(
+                np.nanmax(np.abs(mean_after[flux_ok]) / sd_before[flux_ok]) if np.any(flux_ok) else None
+            ),
+            "controls_dispersion_ratio_median": _finite_or_none(np.nanmedian((sd_after / sd_before)[flux_ok])),
+        }
+    return {
+        "applied": True,
+        "knob": SUBTRACT_CONTROL_MEAN_KEY,
+        "methods": list(methods),
+        "decision": (
+            "re-corrida final, plan del 18-12: f (restar la media de los controles calibrados en los dos "
+            "objetos), 3 (su error en cuadratura) y 4 (a cada control, la media de los otros)"
+        ),
+        "object": (
+            "flux - media de los controles calibrados, canal a canal, antes del continuo y de los "
+            "sistematicos: cont_runmed, cont_poly y sys_* salen del flujo restado"
+        ),
+        "error": (
+            "SD (ddof 1) de los controles calibrados / sqrt(n) por canal, suavizada como flux_err_stat "
+            f"(mediana corrida de {int(smooth_channels)} canales), en cuadratura en flux_err_stat y por "
+            "tanto en flux_err_total; columna err_control_mean. flux_err_emp sigue siendo el de su etapa C (C2-C6), sin ella"
+        ),
+        "controls": (
+            "cada control menos la media de los otros n - 1: su media queda en 0 y su dispersion entre "
+            "controles sube exactamente n/(n - 1); los de antes van en el npz "
+            "(control_spectra_before_mean_subtraction)"
+        ),
+        "continuum_bias": "de los controles ya restados (~0): la media ya no esta en el flujo",
+        "by_method": by_method,
+    }
+
+
 def _method_control_bias(stage_dir, method, waves, good_mask, window_A, *, flux_scale=1.0, controls=None):
     """Control-mean continuum bias for a method on the calibrated flux scale."""
 
@@ -938,7 +1205,8 @@ def _method_control_bias(stage_dir, method, waves, good_mask, window_A, *, flux_
 
 
 def _intermethod_continuum_report(
-    calibrated, canonical_method, other_method, *, red_band_A=(8600.0, 9100.0), stage_dir=None, window_A=80.0, flux_scale=1.0
+    calibrated, canonical_method, other_method, *, red_band_A=(8600.0, 9100.0), stage_dir=None, window_A=80.0, flux_scale=1.0,
+    controls=None,
 ):
     """Continuum systematic isolated from real companion signal (D2 v3).
 
@@ -976,8 +1244,13 @@ def _intermethod_continuum_report(
     # isolates the genuine method-dependent systematic. Reported alongside (does
     # not overwrite flux or drive the gate).
     after_ref = None
-    ba = _method_control_bias(stage_dir, canonical_method, wave, good, window_A, flux_scale=flux_scale)
-    bb = _method_control_bias(stage_dir, other_method, wave, good, window_A, flux_scale=flux_scale)
+    # Con `controls` (los de D2, ya restados si `x11_subtract_control_mean` lo pide)
+    # el sesgo de un metodo restado sale ~0 y no se resta dos veces.
+    controls = controls or {}
+    ba = _method_control_bias(stage_dir, canonical_method, wave, good, window_A, flux_scale=flux_scale,
+                              controls=controls.get(canonical_method))
+    bb = _method_control_bias(stage_dir, other_method, wave, good, window_A, flux_scale=flux_scale,
+                              controls=controls.get(other_method))
     if ba is not None and bb is not None:
         car, cbr = ca - ba, cb - bb
         inter_r = np.abs(car - cbr)
@@ -1073,7 +1346,21 @@ def compute_stage_x11_products(config, paths=None) -> StageX11Product:
         qc_telluric=qc_telluric,
         config=cfg,
     )
+    subtract_methods = control_mean_methods(cfg)
     products = load_x11_products(_product_paths_from_config(cfg, paths))
+    _stage_dir = paths["spec_final_object"].parent
+    _cont_window_A = float(cfg.get("x11_continuum_window_A", 80.0))
+    _smooth = int(cfg.get("x11_error_smooth_channels", 21))
+    # Los controles calibrados se calculan UNA vez y se entregan como producto de
+    # D2 (`write_stage_x11_products`): E1, E2 y G2 los leen, y hasta hoy nadie los
+    # escribia. Ver `calibrate_control_spectra` y `io.load_calibrated_controls`.
+    # Van antes de calibrar porque la media de los controles se resta al flujo
+    # antes del continuo (`x11_subtract_control_mean`, cambio 4 de la re-corrida).
+    controls = {
+        method: calibrate_control_spectra(_stage_dir, method, flux_scale=corrections.flux_scale)
+        for method in products
+    }
+    control_means = _control_mean_subtractions(subtract_methods, products, controls, smooth_channels=_smooth)
     calibrated = {}
     for method, product in products.items():
         calibrated[method] = calibrate_spectrum_product(
@@ -1083,21 +1370,17 @@ def compute_stage_x11_products(config, paths=None) -> StageX11Product:
             canonical=method == canonical_method,
             continuum_window_A=float(cfg.get("x11_continuum_window_A", 80.0)),
             continuum_poly_deg=int(cfg.get("x11_continuum_poly_deg", 5)),
-            error_smooth_channels=int(cfg.get("x11_error_smooth_channels", 21)),
+            error_smooth_channels=_smooth,
+            control_mean=control_means.get(method),
         )
+    # A cada control restado, la media de los otros (decision 4): son los que se
+    # entregan y los que sirven de referencia abajo.
+    for method, cm in control_means.items():
+        controls[method] = cm.controls
     # Step 1: deliver a control-referenced continuum for characterization (G3).
     # Add `continuum_bias` (each method's own control-mean continuum) and
     # `cont_runmed_biasref` = cont_runmed - bias as labeled extra columns; the
     # detection flux and cont_runmed are left untouched (E1/E3 unaffected).
-    _stage_dir = paths["spec_final_object"].parent
-    _cont_window_A = float(cfg.get("x11_continuum_window_A", 80.0))
-    # Los controles calibrados se calculan UNA vez y se entregan como producto de
-    # D2 (`write_stage_x11_products`): E1, E2 y G2 los leen, y hasta hoy nadie los
-    # escribia. Ver `calibrate_control_spectra` y `io.load_calibrated_controls`.
-    controls = {
-        method: calibrate_control_spectra(_stage_dir, method, flux_scale=corrections.flux_scale)
-        for method in calibrated
-    }
     for method, cal in calibrated.items():
         prod = cal.product
         cont = np.asarray(prod.extra_columns["cont_runmed"], dtype=np.float64)
@@ -1144,6 +1427,7 @@ def compute_stage_x11_products(config, paths=None) -> StageX11Product:
             stage_dir=paths["spec_final_object"].parent,
             window_A=float(cfg.get("x11_continuum_window_A", 80.0)),
             flux_scale=corrections.flux_scale,
+            controls=controls,
         )
         if other_method
         else None
@@ -1197,6 +1481,9 @@ def compute_stage_x11_products(config, paths=None) -> StageX11Product:
             "v3_continuum_stable": _v3_continuum_block(intermethod, v3_threshold, canonical),
         },
         "open_issues": list(corrections.open_issues),
+        "control_mean_subtraction": _control_mean_qc(
+            subtract_methods, control_means, calibrated, smooth_channels=_smooth
+        ),
     }
     if intermethod is not None and intermethod.get("red_band_median_ratio") is not None:
         rr = intermethod["red_band_median_ratio"]
@@ -1234,6 +1521,7 @@ def compute_stage_x11_products(config, paths=None) -> StageX11Product:
         qc=_json_ready(qc),
         star=star_calibrated,
         controls={method: arr for method, arr in controls.items() if arr is not None},
+        control_mean=control_means,
     )
 
 
@@ -1997,12 +2285,24 @@ def write_stage_x11_products(product: StageX11Product, config, paths):
     output_controls = {}
     for method, controls in (product.controls or {}).items():
         out = stage_dir / f"spec_calibrated_{method}_controls.npz"
+        extra = {}
+        cm = (product.control_mean or {}).get(method)
+        if cm is not None:
+            # `control_spectra` son ya los restados (cada uno menos la media de los
+            # otros); aqui viajan los de antes y lo que se le resto al compañero.
+            extra = {
+                "control_mean_subtracted": True,
+                "control_spectra_before_mean_subtraction": np.asarray(cm.controls_before, dtype=np.float64),
+                "control_mean": np.asarray(cm.mean, dtype=np.float64),
+                "control_mean_err": np.asarray(cm.mean_err, dtype=np.float64),
+            }
         np.savez(
             out,
             control_spectra=np.asarray(controls, dtype=np.float64),
             written_by=CALIBRATED_CONTROLS_STAMP,
             flux_scale=float(product.calibrated[method].product.header["FLXSCL"]),
             source_npz=_RAW_CONTROL_NPZ.get(method, ""),
+            **extra,
         )
         output_controls[method] = str(out)
     plots = _write_stage_x11_plots(product, paths)
@@ -2056,6 +2356,9 @@ def main(argv=None):
 __all__ = [
     "CalibrationCorrections",
     "CalibratedProduct",
+    "ControlMeanSubtraction",
+    "ControlMeanSubtractionError",
+    "SUBTRACT_CONTROL_MEAN_KEY",
     "StageX11Product",
     "apply_wavelength_correction",
     "audit_already_applied",
@@ -2063,10 +2366,12 @@ __all__ = [
     "calibration_corrections_from_qc",
     "compute_stage_x11_products",
     "conservative_stat_error",
+    "control_mean_methods",
     "corrected_skyline_residuals",
     "run_stage_x11",
     "stage_x11_config_from_run",
     "stage_x11_paths",
+    "subtract_control_mean",
     "verify_wavelength_residuals",
     "write_stage_x11_products",
 ]

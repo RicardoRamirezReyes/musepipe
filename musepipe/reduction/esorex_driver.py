@@ -190,6 +190,12 @@ def _binning_from_header(header: fits.Header) -> str:
     return _header_value(header, "CCDSUM", default="")
 
 
+def is_sky_flat(dpr_type: str) -> bool:
+    """True for an ESO twilight flat: ``DPR TYPE`` = ``FLAT,SKY`` (case and blanks ignored)."""
+
+    return "".join(str(dpr_type).split()).upper() == "FLAT,SKY"
+
+
 def normalize_muse_tag(header: fits.Header) -> str:
     """Return a conservative logical MUSE tag from FITS classification keys."""
 
@@ -241,7 +247,11 @@ def normalize_muse_tag(header: fits.Header) -> str:
         return "DARK"
     if "ILLUM" in combined:
         return "ILLUM"
-    if "TWILIGHT" in combined or "SKYFLAT" in combined or "SKY FLAT" in combined:
+    # ESO marca los flats de crepúsculo con DPR TYPE = "FLAT,SKY" (no "TWILIGHT" ni "SKYFLAT"), y hasta el
+    # 2026-11-09 caían en "FLAT": la noche 2022-08-28 de ROXs 42B combinó 11 FLAT,LAMP con 10 FLAT,SKY en el
+    # master flat (auditoría del 2026-11-09, punto 1). Un flat de crepúsculo lleva el espectro solar y no es un
+    # flat de lámpara: va aparte.
+    if is_sky_flat(dpr_type) or "TWILIGHT" in combined or "SKYFLAT" in combined or "SKY FLAT" in combined:
         return "TWILIGHT"
     if "FLAT" in combined:
         return "FLAT"
@@ -315,14 +325,24 @@ def write_inventory_csv(records: Sequence[RawRecord], path: str | Path) -> None:
 
 
 def read_inventory_csv(path: str | Path) -> list[RawRecord]:
+    """Read an A1 raw inventory CSV.
+
+    A persisted inventory keeps the tag it was classified with. Those written before 2026-11-09 carry
+    the twilight flats (``dpr_type`` FLAT,SKY) as ``FLAT``, so the stored tag is corrected from the
+    stored ``dpr_type`` with the same rule as :func:`normalize_muse_tag`; otherwise a re-run from an old
+    inventory would mix them into the master flat again.
+    """
     records: list[RawRecord] = []
     with Path(path).open("r", newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             exptime = float(row["exptime"]) if row.get("exptime") else None
+            tag = row["tag"]
+            if tag == "FLAT" and is_sky_flat(row.get("dpr_type", "")):
+                tag = "TWILIGHT"
             records.append(
                 RawRecord(
                     path=Path(row["file"]),
-                    tag=row["tag"],
+                    tag=tag,
                     dpr_type=row.get("dpr_type", ""),
                     dpr_catg=row.get("dpr_catg", ""),
                     pro_catg=row.get("pro_catg", ""),

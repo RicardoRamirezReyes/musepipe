@@ -25,7 +25,7 @@ from musepipe.reduction.sky_zap import (
     compute_sky_residual_metrics,
     wavelength_mask,
 )
-from musepipe.io import cube_bunit, resolve_bunit, resolve_flux_unit
+from musepipe.io import cube_bunit, resolve_bunit, resolve_flux_unit, write_json
 from musepipe.reduction.verify import circular_aperture_mask, extract_aperture_spectrum
 from musepipe.stats import robust_sigma
 
@@ -393,7 +393,21 @@ def synthetic_band_flux(
     spectrum: Sequence[float],
     passband_wave: Sequence[float],
     passband_response: Sequence[float],
+    *,
+    photon: bool = True,
 ) -> float:
+    """Mean F_lambda of `spectrum` through a passband.
+
+    The Gaia DR3 passbands (`gaia_dr3_*.csv`, column `response_photon`) are
+    PHOTON-counting responses, so the mean that matches the catalogue
+    reference `f_nu * c / pivot**2` weights by `S(lambda) * lambda`:
+    `<F> = int F S lambda dlambda / int S lambda dlambda`, and the pivot of the
+    config (RP 7769.02 A) is the photon pivot. The plain `int F S / int S`
+    (`photon=False`) is the mean of an ENERGY detector; it is what M3 used
+    until 2026-11-09, and on the red primaries of this project it put the
+    factor 2.3-3.0 % low.
+    """
+
     wave_arr = np.asarray(wave, dtype=np.float64)
     spec = np.asarray(spectrum, dtype=np.float64)
     pb_wave = np.asarray(passband_wave, dtype=np.float64)
@@ -402,7 +416,8 @@ def synthetic_band_flux(
     valid = np.isfinite(spec) & np.isfinite(interp_response) & (interp_response > 0)
     if not valid.any():
         return float("nan")
-    return float(np.trapz(spec[valid] * interp_response[valid], wave_arr[valid]) / np.trapz(interp_response[valid], wave_arr[valid]))
+    weight = interp_response[valid] * (wave_arr[valid] if photon else 1.0)
+    return float(np.trapz(spec[valid] * weight, wave_arr[valid]) / np.trapz(weight, wave_arr[valid]))
 
 
 def flux_factor_from_reference(synthetic_flux: float, reference_flux: float) -> float:
@@ -479,12 +494,20 @@ def _resolve_passband_dir(config: Mapping[str, object], passband_dir, project_ro
     return _module_passband_dir()
 
 
-def _growth_curve_total_spectrum(cube, wave, yx, radii, pb_wave, pb_resp, *, tol=0.01):
-    """Grow the aperture until the band flux plateaus (captures the AO halo).
+def _growth_curve_total_spectrum(cube, wave, yx, radii, pb_wave, pb_resp, *, tol=0.01, photon=True):
+    """Grow the aperture over every radius that fits in the cube (captures the AO halo).
 
-    Returns (total_spectrum, plateau_radius, growth_curve). The plateau flux is
-    the growth-curve total: once the band flux stops changing by more than
-    ``tol`` (relative) it has captured essentially all the source light.
+    Returns (total_spectrum, last_radius, growth_curve, convergence). The total is
+    the spectrum in the LARGEST radius that fits, and ``convergence`` says whether
+    the curve had flattened there: ``converged`` is True only if the last step
+    added less than ``tol`` (relative).
+
+    Until 2026-11-09 this stopped at the first step below ``tol`` and, when no
+    step got there, returned the last radius that fitted as if it were a
+    plateau: on the 200 px cubes of the paper runs the curve stopped at 80 px
+    while the last step still added 4.6 % (ROXs 12) and 3.6 % (ROXs 42B), and
+    the QC wrote ``plateau_radius_px: 80``. Going on to the largest radius
+    takes the most flux there is, and the flag says whether it is enough.
     """
 
     ny, nx = np.asarray(cube).shape[1:]
@@ -493,24 +516,34 @@ def _growth_curve_total_spectrum(cube, wave, yx, radii, pb_wave, pb_resp, *, tol
     best_spec = None
     best_r = None
     prev = None
+    last_step = None
     for r in radii:
         if r > max_r:
             continue
         spec = extract_aperture_spectrum(np.asarray(cube, dtype=np.float64), (float(yx[0]), float(yx[1])), float(r))
-        band = synthetic_band_flux(wave, spec, pb_wave, pb_resp)
+        band = synthetic_band_flux(wave, spec, pb_wave, pb_resp, photon=photon)
         curve.append({"radius_px": float(r), "band_flux": None if not np.isfinite(band) else float(band)})
         best_spec, best_r = spec, float(r)
-        if prev is not None and np.isfinite(band) and prev > 0 and abs(band - prev) / prev < float(tol):
-            break  # converged: this (larger) radius is the plateau
+        if prev is not None and np.isfinite(band) and np.isfinite(prev) and prev > 0:
+            last_step = float((band - prev) / prev)
+        else:
+            last_step = None
         prev = band
-    return best_spec, best_r, curve
+    convergence = {
+        "converged": bool(last_step is not None and abs(last_step) < float(tol)),
+        "last_step_frac": last_step,
+        "tol_frac": float(tol),
+        "max_radius_in_cube_px": float(max_r),
+    }
+    return best_spec, best_r, curve, convergence
 
 
-def _rp_truncation_correction(wave, spectrum, pb_wave, pb_resp, *, fit_lo=8200.0, fit_hi=9300.0):
+def _rp_truncation_correction(wave, spectrum, pb_wave, pb_resp, *, fit_lo=8200.0, fit_hi=9300.0, photon=True):
     """Multiplicative correction for the passband tail beyond the MUSE cutoff.
 
     Extrapolates the red continuum (log F_lambda linear in log lambda) across
-    the missing tail and returns full-band / in-band response-weighted mean.
+    the missing tail and returns full-band / in-band response-weighted mean,
+    with the same weighting as `synthetic_band_flux` (photon: `S * lambda`).
     Returns (correction, slope) or (1.0, None) if it cannot be estimated.
     """
 
@@ -526,6 +559,8 @@ def _rp_truncation_correction(wave, spectrum, pb_wave, pb_resp, *, fit_lo=8200.0
     slope, intercept = np.polyfit(np.log(wave[red]), np.log(spec[red]), 1)
     grid = np.linspace(float(np.nanmin(pb_wave)), float(np.nanmax(pb_wave)), 2000)
     resp = np.interp(grid, pb_wave, pb_resp, left=0.0, right=0.0)
+    if photon:
+        resp = resp * grid
     in_muse = grid <= muse_hi
     model_tail = np.exp(slope * np.log(grid) + intercept)
     flux_on_grid = np.where(in_muse, np.interp(grid, wave, spec, left=0.0, right=0.0), model_tail)
@@ -623,14 +658,21 @@ def compute_m3_flux(
 
     # Aperture correction: grow the aperture until the band flux plateaus so the
     # AO halo is captured (the finite aperture otherwise biases the factor low).
+    # The Gaia passbands are photon responses (see `synthetic_band_flux`);
+    # `m3_band_weighting: "energy"` reproduces the M3 of before 2026-11-09.
+    weighting = str(config.get("m3_band_weighting", "photon")).strip().lower()
+    if weighting not in ("photon", "energy"):
+        raise ValueError(f"m3_band_weighting must be 'photon' or 'energy', not {weighting!r}.")
+    photon = weighting == "photon"
     growth_curve = None
+    growth_convergence = None
     plateau_radius = None
     if str(aperture_correction) == "growth_curve":
         if growth_radii_px is None:
-            growth_radii_px = config.get("m3_growth_radii_px") or [25, 50, 80, 110, 140, 170, 200]
-        spectrum, plateau_radius, growth_curve = _growth_curve_total_spectrum(
+            growth_radii_px = config.get("m3_growth_radii_px") or [25, 50, 80, 100, 120, 140, 160, 180, 200]
+        spectrum, plateau_radius, growth_curve, growth_convergence = _growth_curve_total_spectrum(
             data, wave_arr, (float(primary_yx[0]), float(primary_yx[1])),
-            [float(r) for r in growth_radii_px], pb_wave, pb_resp, tol=float(growth_tol),
+            [float(r) for r in growth_radii_px], pb_wave, pb_resp, tol=float(growth_tol), photon=photon,
         )
         effective_radius = plateau_radius
     else:
@@ -645,17 +687,23 @@ def compute_m3_flux(
     except ValueError as exc:
         return {"status": "unavailable", "reason": "flux_unit_unknown",
                 "detail": str(exc), "bunit": cube_unit, "variability_caveat": True}
-    synthetic_native = synthetic_band_flux(wave_arr, spectrum, pb_wave, pb_resp)
+    synthetic_native = synthetic_band_flux(wave_arr, spectrum, pb_wave, pb_resp, photon=photon)
 
     truncation_correction = 1.0
     truncation_slope = None
     if apply_truncation_correction:
-        truncation_correction, truncation_slope = _rp_truncation_correction(wave_arr, spectrum, pb_wave, pb_resp)
+        truncation_correction, truncation_slope = _rp_truncation_correction(
+            wave_arr, spectrum, pb_wave, pb_resp, photon=photon)
 
     synthetic_cgs = synthetic_native * flux_unit_cgs * truncation_correction
     reference_cgs = float(pb["ref_flambda_cgs"])
     factor = flux_factor_from_reference(synthetic_cgs, reference_cgs)
     status = status_flux({band: factor})
+    # A curve that has not flattened misses halo light, so the factor is a
+    # lower bound: it cannot be green whatever its value.
+    not_converged = growth_convergence is not None and not growth_convergence["converged"]
+    if not_converged and status == "green":
+        status = "yellow"
     overlap = pb.get("muse_overlap_frac")
 
     return {
@@ -671,6 +719,12 @@ def compute_m3_flux(
         "aperture_radius_px": None if effective_radius is None else float(effective_radius),
         "plateau_radius_px": plateau_radius,
         "growth_curve": growth_curve,
+        "growth_converged": None if growth_convergence is None else growth_convergence["converged"],
+        "growth_last_step_frac": None if growth_convergence is None else growth_convergence["last_step_frac"],
+        "growth_tol_frac": None if growth_convergence is None else growth_convergence["tol_frac"],
+        "growth_max_radius_in_cube_px": (None if growth_convergence is None
+                                         else growth_convergence["max_radius_in_cube_px"]),
+        "band_weighting": weighting,
         "truncation_correction": float(truncation_correction),
         "truncation_slope_flam_vs_lam": truncation_slope,
         "flux_unit_cgs": flux_unit_cgs,
@@ -684,9 +738,15 @@ def compute_m3_flux(
         "caveats": [
             config.get("m3_caveat"),
             primary_caveat,
-            ("Aperture flux corrected to the growth-curve plateau (AO halo captured)."
+            (("Aperture flux corrected to the growth-curve plateau (AO halo captured)."
+              if not not_converged else
+              f"Growth curve NOT converged at r={plateau_radius:.0f}px (last step "
+              f"{100.0 * (growth_convergence['last_step_frac'] or float('nan')):+.2f}%, tolerance "
+              f"{100.0 * growth_convergence['tol_frac']:.1f}%): the factor is a lower bound. Measure "
+              "on a wider crop of the same cube (`m3_cube`).")
              if aperture_correction == "growth_curve"
              else "Fixed aperture may miss the broad NFM AO halo (factor biased low); use growth_curve."),
+            f"Passband weighted as a {weighting} counter.",
             None if overlap is None else f"{band} band is {float(overlap) * 100:.1f}% inside the MUSE range"
             + ("" if not apply_truncation_correction else f"; tail corrected x{truncation_correction:.4f}."),
         ],
@@ -1091,7 +1151,7 @@ def check_cube_phase(args: argparse.Namespace) -> int:
     )
     qc["cube"]["wavelength_frame_source"] = source
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    write_json(output, qc, indent=2, trailing_newline=True)
     print(json.dumps(qc["cube"], indent=2))
     return 0
 
@@ -1186,11 +1246,11 @@ def m3_flux_phase(args: argparse.Namespace) -> int:
         qc["m3_flux"] = m3
         qc["timestamp_utc"] = m3["measured_utc"]
         finalize_qc(qc)
-        qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, qc, indent=2, trailing_newline=True)
         print(f"Patched m3_flux in {qc_path}: status={m3.get('status')} factor={m3.get('flux_factor')}")
     else:
         qc_path.parent.mkdir(parents=True, exist_ok=True)
-        qc_path.write_text(json.dumps({"m3_flux": m3}, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, {"m3_flux": m3}, indent=2, trailing_newline=True)
         print(f"Wrote m3_flux to {qc_path}: status={m3.get('status')} factor={m3.get('flux_factor')}")
     return 0
 
@@ -1252,10 +1312,10 @@ def m1m2_sky_phase(args: argparse.Namespace) -> int:
         qc.update(payload)
         qc["timestamp_utc"] = stamp
         finalize_qc(qc)
-        qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, qc, indent=2, trailing_newline=True)
     else:
         qc_path.parent.mkdir(parents=True, exist_ok=True)
-        qc_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        write_json(qc_path, payload, indent=2, trailing_newline=True)
     print(f"m1 offset={m1.get('offset_median_A'):+.4f} A scatter={m1.get('residual_scatter_A'):.4f} ({m1.get('status')}) | "
           f"m2 LSF@Halpha={m2.get('lsf_fwhm_at_halpha_A'):.3f} A ({m2.get('status')}) | "
           f"exposures={n_files}, m1_meas={m1.get('n_measurements')} -> {qc_path}")
@@ -1655,7 +1715,7 @@ def m4m5_phase(args: argparse.Namespace) -> int:
     qc["timestamp_utc"] = stamp
     finalize_qc(qc)
     qc_path.parent.mkdir(parents=True, exist_ok=True)
-    qc_path.write_text(json.dumps(qc, indent=2) + "\n", encoding="utf-8")
+    write_json(qc_path, qc, indent=2, trailing_newline=True)
     print(
         f"m4 R={m4['R']:.4f} bias/rms={m4['median_bias'] / m4['rms_continuum']:.4f} "
         f"({m4['status']}) | m5 spaxel={m5['factor_spaxel_median']:.3f} "
@@ -1709,7 +1769,7 @@ def finalize_phase(args: argparse.Namespace) -> int:
     if after == before:
         print(f"{qc_path}: already finalized, unchanged")
         return 0
-    qc_path.write_text(after, encoding="utf-8")
+    write_json(qc_path, qc, indent=2, trailing_newline=True)
     detail = qc.get("status_detail") or {}
     issues = qc.get("open_issues") or []
     print(

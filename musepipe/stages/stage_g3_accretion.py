@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 
 from ..config import load_run_config
 from ..constants import MSUN_OVER_MJUP, RJUP_CM, RSUN_CM
-from ..io import flux_unit_cgs, read_stage00q_qc
+from ..io import flux_unit_cgs, read_stage00q_qc, write_json
 from ..models import validate_label
 from ..models.accretion import combine_accretion, line_lacc, mdot_mc
 from ..models.extinction import CCMExtinction
@@ -81,6 +82,7 @@ def stage_g3_paths(run_id, project_root=None):
     return {
         "paths": p,
         "g2_table": p.table_dir / "g2_line_measurements.csv",
+        "stage_g2_qc_json": p.stage_dir / "stage_g2_qc.json",
         "stage_h03_qc_json": p.stage_dir / "stage_h03_qc.json",
         "table_csv": p.table_dir / "g3_physical_properties.csv",
         "qc_json": p.stage_dir / "stage_g3_qc.json",
@@ -157,8 +159,9 @@ def _read_g2(path):
 def limite_halpha_de_e3(h03_qc, flux_unit):
     """El limite superior de Halpha que publica E3 (metodo canonico), en la unidad de G2, o None.
 
-    Spec E3 v2: lo medido + 2.33 sigma, al 99 %, corregido por throughput. Es el limite que cita el
-    paper. G3 usaba para una linea no detectada el 5 sigma de integracion directa de G2, y el run de
+    Spec E3 v2 y v3: lo medido + 2.33 sigma (sigma = max(formal, controles) desde la v3), al 99 %,
+    corregido por throughput. Es el limite que cita el paper. G3 usaba para una linea no detectada el
+    5 sigma de integracion directa de G2, y el run de
     ROXs 42B b publicaba asi dos limites de Mdot: 5.2e-14 en E3 y 1.1e-13 aqui (auditoria del
     2026-10-20). Una deteccion (E3 `sensitivity`) no tiene limite: devuelve None.
     """
@@ -200,6 +203,11 @@ def compute_stage_g3_accretion(cfg, paths):
     h03_path = paths.get("stage_h03_qc_json") if hasattr(paths, "get") else None
     h03_qc = json.loads(Path(h03_path).read_text()) if h03_path and Path(h03_path).exists() else {}
     limite_e3 = limite_halpha_de_e3(h03_qc, flux_unit)
+    # Cambio 9 (autor, 20-12: «q de E4r en G2 y G3»): con E4r, G2 deja en su QC el error total del flujo de Halpha
+    # (el del ajuste (+) T (+) q); aqui se propaga a L_acc y a Mdot. Sin ese bloque, nada cambia.
+    g2_path = paths.get("stage_g2_qc_json") if hasattr(paths, "get") else None
+    g2_qc = json.loads(Path(g2_path).read_text()) if g2_path and Path(g2_path).exists() else {}
+    bloque_err = g2_qc.get("halpha_flux_err_total")
     for r in rows_g2:
         name = r["name"]
         rel = relations.get(name)
@@ -207,19 +215,34 @@ def compute_stage_g3_accretion(cfg, paths):
             continue
         status = r["status"]
         # Una linea no detectada da una cota: para Halpha, el limite superior de E3 (el del paper);
-        # para las demas, el 5 sigma de integracion directa de G2. Una deteccion, su flujo directo.
+        # para las demas, el 5 sigma de integracion directa de G2. Una deteccion, el flujo del ajuste gaussiano
+        # de anchura libre convolucionado con la LSF (decision del autor del 2026-11-20, auditoria T1): el
+        # filtro de 1x LSF pierde ~16 % en una linea algo resuelta y la integracion directa depende de las
+        # ventanas del continuo. Sin ajuste (una tabla anterior, o el ajuste fallo), la directa, y se dice.
         if status in ("upper_limit", "marginal") and name == "Halpha" and limite_e3 is not None:
-            flux_val, fuente = limite_e3, "E3 99% upper limit (spec E3 v2)"
+            flux_val, fuente = limite_e3, "E3 99% upper limit (spec E3 v3)"
         elif status in ("upper_limit", "marginal"):
             flux_val, fuente = f(r["flux_upper_limit_5sigma"]), "G2 5-sigma direct integration"
+        elif np.isfinite(f(r.get("flux_fit", ""))) and f(r.get("flux_fit", "")) > 0:
+            flux_val, fuente = f(r["flux_fit"]), "G2 Gaussian fit (free width convolved with the LSF)"
         else:
-            flux_val, fuente = f(r["flux_direct"]), "G2 direct integration"
+            flux_val, fuente = f(r["flux_direct"]), "G2 direct integration (no profile fit)"
         if not np.isfinite(flux_val) or flux_val <= 0:
             continue
         a_lam = float(ext.a_lambda_over_av(f(r["rest_A"])))
         res = line_lacc(flux_val, distance_pc=distance, av=av, a_lambda_over_av=a_lam,
                         relation=rel, flux_unit_cgs=flux_unit)
         res.update({"name": name, "status": status, "l_acc_err_lsun": np.nan, "flux_source": fuente})
+        if (name == "Halpha" and fuente.startswith("G2 Gaussian fit") and bloque_err
+                and bloque_err.get("flux_fit_err_total") is not None):
+            if not math.isclose(float(bloque_err["flux_fit"]), flux_val, rel_tol=1e-9):
+                raise RuntimeError(
+                    f"stage_g2_qc.json (halpha_flux_err_total.flux_fit = {bloque_err['flux_fit']}) y la tabla de G2 "
+                    f"(flux_fit = {flux_val}) no son del mismo G2: corre G2 otra vez.")
+            res.update(flux_frac_stat=float(bloque_err["flux_fit_err"]) / flux_val,
+                       flux_frac_sys=float(bloque_err["flux_fit_err_sys"]) / flux_val,
+                       flux_frac_total=float(bloque_err["flux_fit_err_total"]) / flux_val,
+                       slope=float(rel["a"]))
         per_line.append(res)
 
     combined = combine_accretion(per_line)
@@ -235,17 +258,47 @@ def compute_stage_g3_accretion(cfg, paths):
                      "validity_range": validity, "limitations": limitations, "depends_on": depends,
                      "mc_seed": seed_v})
 
+    # El peso de cada deteccion en la combinacion (el de `combine_accretion`: 1/scatter^2 en log), para saber cuanto
+    # del error del flujo de Halpha llega a la L_acc combinada.
+    detecciones = [q for q in per_line if q.get("status") == "detected" and np.isfinite(q.get("l_acc_lsun", np.nan))]
+    peso_total = sum(1.0 / q["scatter_dex"] ** 2 for q in detecciones)
+    propagado = None
+    for q in detecciones:
+        if q.get("flux_frac_total") is not None:
+            w = (1.0 / q["scatter_dex"] ** 2) / peso_total
+            propagado = {"line": q["name"], "flux_frac_stat": q["flux_frac_stat"], "flux_frac_sys": q["flux_frac_sys"],
+                         "flux_frac_total": q["flux_frac_total"], "relation_slope": q["slope"],
+                         "weight_in_combination": w, "flux_log_slope": w * q["slope"],
+                         "source": "stage_g2_qc.halpha_flux_err_total (flux_fit_err (+) T (+) q of E4r)"}
+
     for p in per_line:
+        if p.get("flux_frac_total") is not None:
+            # L_acc ∝ F**a: el error relativo del flujo por la pendiente; estadistico (el del ajuste) y sistematico
+            # (T (+) q de E4r) por separado, como deltas. La dispersion de la relacion sigue en `limitations`.
+            add(f"l_acc_{p['name']}", p["l_acc_lsun"], "empirical_inference",
+                unit="Lsun", data_used=p.get("flux_source", f"G2 {p['name']}"), method="Lacc-Lline relation",
+                cite=p["citation"],
+                limitations=f"scatter {p['scatter_dex']} dex; err_sys = T (+) q of E4r (blur assumed equal at Halpha)",
+                depends="[lacc_relation, extinction, distance]",
+                lo=p["slope"] * p["flux_frac_stat"] * p["l_acc_lsun"],
+                hi=p["slope"] * p["flux_frac_stat"] * p["l_acc_lsun"],
+                sys=p["slope"] * p["flux_frac_sys"] * p["l_acc_lsun"])
+            continue
         add(f"l_acc_{p['name']}", p["l_acc_lsun"], "upper_limit" if p["status"] in ("upper_limit", "marginal") else "empirical_inference",
             unit="Lsun", data_used=p.get("flux_source", f"G2 {p['name']}"), method="Lacc-Lline relation",
             cite=p["citation"], limitations=f"scatter {p['scatter_dex']} dex", depends="[lacc_relation, extinction, distance]")
 
     if combined.get("l_acc_lsun") is not None:
+        extra = {}
+        if propagado is not None and combined["kind"] == "detection":
+            s_comb = propagado["flux_log_slope"] * combined["l_acc_lsun"]
+            extra = {"lo": s_comb * propagado["flux_frac_stat"], "hi": s_comb * propagado["flux_frac_stat"],
+                     "sys": s_comb * propagado["flux_frac_sys"]}
         add("l_acc_combined", combined["l_acc_lsun"],
             "upper_limit" if combined["kind"] == "upper_limit" else "empirical_inference",
             unit="Lsun", data_used="G2 multiline", method=combined.get("rule", "compatibility_combined"),
             cite="Alcala+2017", limitations=f"from {combined.get('from_line', 'lines')}",
-            depends="[lacc_relation, extinction, distance]")
+            depends="[lacc_relation, extinction, distance]", **extra)
         scatter = float(cfg.get("h03_relation_scatter_dex", 0.30))
         n_mc = int(cfg.get("g3_n_mc", 2000))
         utilizable, motivo_mr = _ajuste_atmosferico_utilizable(_stage_dir(paths))
@@ -266,8 +319,10 @@ def compute_stage_g3_accretion(cfg, paths):
             depends = "[atmospheric_model(deferred), evolutionary_model(deferred), lacc_relation]"
             assumptions = f"M,R from config ({mr_citation(cfg)}; deferred G3 tracks)"
             mr_source = "config"
+        flujo_mc = ({"flux_frac_err": propagado["flux_frac_total"], "flux_log_slope": propagado["flux_log_slope"]}
+                    if propagado is not None and combined["kind"] == "detection" else {})
         md = mdot_mc(combined["l_acc_lsun"], m_used, me_used, r_used, re_used,
-                     scatter, n_mc=n_mc, seed=seed)
+                     scatter, n_mc=n_mc, seed=seed, **flujo_mc)
         # Un Mdot sacado de una L_acc que es cota es cota: antes se etiquetaba siempre
         # `empirical_inference`, y el G3 de ROXs 42B b (no detectado) presentaba su
         # Mdot como una medida (2026-09-26).
@@ -320,6 +375,12 @@ def compute_stage_g3_accretion(cfg, paths):
         "mc": {"seed": seed, "n": int(cfg.get("g3_n_mc", 2000))},
         "open_issues": open_issues,
     }
+    if bloque_err is not None:
+        # Cambio 9: solo con E4r (sin el bloque de G2, el QC de siempre). La variante V5 (M, R del config) no lleva
+        # el termino del flujo: compara con H03 a igualdad de entradas.
+        qc["halpha_flux_error_propagated"] = (propagado if propagado is not None else
+                                              {"reason": "Halpha is not a detection measured by the G2 fit, or not "
+                                                         "in the combination; nothing to propagate"})
     return rows, qc
 
 
@@ -328,7 +389,7 @@ def write_stage_g3(rows, qc, paths):
     with paths["table_csv"].open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=TABLE_FIELDS, extrasaction="ignore")
         w.writeheader(); w.writerows(rows)
-    paths["qc_json"].write_text(json.dumps(qc, indent=1, default=str))
+    write_json(paths["qc_json"], qc, indent=1, default=str)
     return {"table": paths["table_csv"], "qc_json": paths["qc_json"]}
 
 

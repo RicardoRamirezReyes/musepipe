@@ -2985,6 +2985,42 @@ STAGES: list[dict] = [
         ),
     ),
     dict(
+        id="C1p", slug="C1p_psf_position", title="Posición del compañero con la PSF de MUSE",
+        block="C · Extracción",
+        spec="spec_C1p_codex_psf_position.md", run_override=None,
+        what=("Vuelve a ajustar la posición del compañero, ahora con la PSF de C1 en vez de la gaussiana "
+              "de B3, sobre la MISMA imagen residual de B3 (banda del compañero menos la mediana azimutal "
+              "de la primaria), con el mismo sello de 9×9 px y el mismo fondo constante."),
+        inputs=("`stage01c_qc.json` (B3), `psf_model.json` (C1) y el cubo de B2 con el que B3 localizó"),
+        outputs=("`stages/stage_c1p_psf_position_qc.json`: una copia del QC de B3 con la posición nueva del "
+                 "compañero y el bloque `position_refinement`"),
+        downstream=("Las etapas posteriores a C1 (C1b, C2–C7, E1b, E2, E4, E4b, E4r) SOLO con "
+                    "`companion_position_from = \"psf\"`; sin el knob siguen con B3. C1 sigue con B3 siempre."),
+        exec=dict(kind="module_main", target="musepipe.stages.stage_c1p_psf_position",
+                  cost="Ligero: lee el cubo de B2 una vez (~15 s por objeto)."),
+        qc="stages/stage_c1p_psf_position_qc.json", qc_optional=True,
+        decisions=[
+            ("**Posición con la PSF de MUSE** (lista de la re-corrida, punto 1, 25-11): en los runs del paper "
+             "se mueve 0.017 px (ROXs 42B b) y 0.022 px (ROXs 12 b), ≤ 0.02 % en flujo.",
+             "spec_C1p_codex_psf_position.md"),
+            ("**Solo cambia el perfil**: el sello, el fondo y el punto de partida son los de B3 (variante P4 "
+             "del prototipo).", "spec_C1p_codex_psf_position.md"),
+        ],
+        checks=None,
+        salient=["companion.pos_yx", "companion.pos_yx_b3", "position_refinement.delta_vs_b3",
+                 "position_refinement.flux_effect_pct", "position_refinement.image.anchor"],
+        checks_md=(
+            "## Los términos de este QC, en físico\n\n"
+            "| Término | Qué es | Por qué importa |\n|---|---|---|\n"
+            "| `position_refinement.image.anchor` | B3 rehecho contra la posición de su QC. | Si no "
+            "coinciden, el QC de B3 no es de este cubo y la imagen no sería la de B3. |\n"
+            "| `position_refinement.delta_vs_b3` | Cuánto se mueve el compañero respecto de B3. | Es lo que "
+            "arrastran todas las etapas posteriores; más de `c1p_max_shift_px` para la etapa. |\n"
+            "| `position_refinement.flux_effect_pct` | Lo que ese movimiento haría al flujo (PSF fitting y "
+            "caja 3×3). | Orienta; no entra en ninguna cuenta. |\n"
+        ),
+    ),
+    dict(
         id="C1b", slug="C1b_perobs_subtract", title="Resta por exposición y combinado",
         block="C · Extracción",
         spec="docs/spec_C1b_codex_perobs_subtraction.md", run_override=None,
@@ -4109,6 +4145,47 @@ STAGES: list[dict] = [
         ),
     ),
     dict(
+        id="E4r", slug="E4r_response_injection", title="Rendimiento de Hα con la fuente de R",
+        block="E · Detección y límites",
+        spec="spec_E4r_codex_response_injection.md", run_override=None,
+        what=("Inyecta una línea de Hα con la MISMA fuente que R (la primaria de cada exposición ⊗ su "
+              "borrón) en las posiciones de control de cada exposición, combina como C2, divide por la R "
+              "de C2 y mide con el filtro de E1 qué fracción de la línea se recupera."),
+        inputs=("C2 por exposición con la respuesta (`spec_aperture_response.npz`, `spec_aperture_qc.json`), "
+                "D2 (`spec_calibrated_aperture_object.fits`: el error y los canales del filtro), E1 (el pico de "
+                "Aperture, `halpha_detection_by_method.csv`) y los cubos por exposición"),
+        outputs=("`tables/injection_throughput_response.csv`, `stages/stage_h04r_injections.npz` y "
+                 "`stages/stage_h04r_qc.json`"),
+        downstream=("E3 y G2, SOLO para los métodos de `h04r_apply_to_methods` (hoy `aperture`); sin el knob "
+                    "siguen leyendo a E4."),
+        exec=dict(kind="module_main", target="musepipe.stages.stage_h04r_response_injection",
+                  cost="Medio: una pasada por las exposiciones de C2 en la ventana de Hα (~10–15 min por objeto)."),
+        qc="stages/stage_h04r_qc.json", qc_optional=True,
+        decisions=[
+            ("**La línea con la fuente de R** (decisión 2, opción A, del autor, 18-12): R ya corrige la PSF "
+             "real, el borrón y el anillo; lo que queda es el filtro y el continuo local. El prototipo dio "
+             "T(5) = 0.9978 (ROXs 12 b) y 0.9964 (ROXs 42B b).", "spec_E4r_codex_response_injection.md"),
+            ("**El error que lee E3 es T ⊕ q** (autor, 19-12): la SD entre posiciones / √n y q, la "
+             "diferencia en Hα entre R sin borrón y con borrón, en cuadratura; sin el término de la PSF "
+             "±10 % de E4, porque aquí el modelo no forma la línea.", "spec_E4r_codex_response_injection.md"),
+            ("**Diferencial, sin completitud**: con línea − sin línea sobre los mismos datos, el ruido se "
+             "cancela; para la fracción de detecciones a cada S/N hay que inyectar sobre el ruido, como E4.",
+             "spec_E4r_codex_response_injection.md"),
+        ],
+        checks=None,
+        salient=["status", "line.center_A", "blur.q", "throughput.per_method_at_snr5"],
+        checks_md=(
+            "## Los términos de este QC, en físico\n\n"
+            "| Término | Qué es | Por qué importa |\n|---|---|---|\n"
+            "| `checks.v1_response_is_c2` | La R que mide esta etapa en la ventana contra la de C2. | Si no "
+            "coinciden, la fuente no es la de C2 y T no corrige lo que C2 dividió. |\n"
+            "| `blur.q` | R sin borrón / R con borrón − 1 en Hα. | Es lo que cuesta suponer en Hα el borrón "
+            "medido en el rojo; entra en el error de T. |\n"
+            "| `line.injection_center_cube_A` | Dónde se inyecta la línea en el eje del cubo. | D2 corrige el "
+            "eje λ: la línea va donde D2 la pone en el centro del filtro. |\n"
+        ),
+    ),
+    dict(
         id="C7", slug="C7_perexp_combine", title="Extracción por exposición y combinación",
         block="C · Extracción",
         spec="spec_C7_codex_perexp_combine.md", run_override=None,
@@ -4868,6 +4945,11 @@ STAGES: list[dict] = [
                     "            None)\n"
                     "if fila is None:\n"
                     "    print('Este QC es anterior al termino: re-corre D2 para que la fila exista.')\n"
+                    "elif fila.get('type') == 'applied_via_response':\n"
+                    "    print('background_selfsub: CORREGIDO por la R de C2 ->', fila.get('source'))\n"
+                    "    if fila.get('declared_value_superseded') is not None:\n"
+                    "        print(f\"  el valor declarado ({100 * fila['declared_value_superseded']:+.2f} %, "
+                    "medido sin R) no se aplica\")\n"
                     "elif fila.get('value') is None:\n"
                     "    print('background_selfsub: NO MEDIDO para este run ->', fila.get('source'))\n"
                     "else:\n"
@@ -5324,7 +5406,16 @@ STAGES: list[dict] = [
             "      f\"elongación={t2['elongation_vs_psf']:.2f}) -> NO es PSF -> apoya no-detección\")\n"
             "print(f\"T3 split exposición: {q['t3']['status']} ({q['t3'].get('reason','')})\")\n"
             "print(f\"T4 variación knobs: {q['t4']['status']} ({q['t4'].get('reason','')})\")\n"
-            "print(f\"T5 placebos: {q['t5']['status']}  (max_fap={q['t5']['placebo_max_fap_global']:.3f}, any_above={q['t5']['any_above_threshold']})\")\n"
+            "t5 = q['t5']\n"
+            "if 'controls' in t5:  # spec E2 v3: la prueba es de los controles; el objeto, diagnóstico\n"
+            "    print(f\"T5 placebos (controles, {len(t5['centers_A'])} ventanas sin línea): {t5['status']}\")\n"
+            "    for m, v in t5['controls'].get('by_method', {}).items():\n"
+            "        if v.get('n_trials'):\n"
+            "            print(f\"   {m:15s} {v['n_below']}/{v['n_trials']} bajo FAP {t5['detection_fap']} \"\n"
+            "                  f\"(esperado {100*t5['detection_fap']:.0f} %, binomial p={v['binomial_p']:.3g})\")\n"
+            "    print(f\"   objeto en esas ventanas (no bloquea): any_above={t5['any_above_threshold']}\")\n"
+            "else:\n"
+            "    print(f\"T5 placebos: {t5['status']}  (max_fap={t5['placebo_max_fap_global']:.3f}, any_above={t5['any_above_threshold']})\")\n"
             "print()\n"
             "print(f\"overall_raw = {q['overall_raw']}  ->  overall = {q['overall']}\")\n"
             # `overall_interpretation` NO la emite ningún productor (verificado

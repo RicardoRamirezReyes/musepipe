@@ -23,6 +23,7 @@ import numpy as np
 from astropy.io import fits
 
 from ..config import load_run_config
+from ..io import write_json
 from ..psf import MAOPPY_CENTRADO_PX
 
 PSFAO_PARAM_NAMES = ("r0", "C", "A", "alpha", "ratio", "theta", "beta")
@@ -703,7 +704,7 @@ def run_stage_e01_psfao(run_id=None, *, project_root=None):
         for r in rows:
             f.write(",".join(str(r.get(c, "")) for c in cols) + "\n")
 
-    (stage_dir / "psf_model.json").write_text(json.dumps(psf_model, indent=2))
+    write_json((stage_dir / "psf_model.json"), psf_model, indent=2)
     poly = meta["poly"]
 
     qc = {
@@ -734,7 +735,7 @@ def run_stage_e01_psfao(run_id=None, *, project_root=None):
             "in the red bins where the companion lives.",
         ],
     }
-    (stage_dir / "stage_e01_qc.json").write_text(json.dumps(qc, indent=2))
+    write_json((stage_dir / "stage_e01_qc.json"), qc, indent=2)
     return qc
 
 

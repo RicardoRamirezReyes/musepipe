@@ -83,11 +83,13 @@ class VarianteTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tb = carga_script("teff_bayes")
 
-    def test_es_variante_y_no_entra_en_las_tablas(self):
+    def test_no_es_variante_y_entra_en_las_tablas(self):
+        """El peso es la forma de referencia del paper (decisión 5 del autor, 2026-11-05): una cadena con peso no es
+        una variante y entra en las tablas, igual que una sin él (la forma la da el conjunto de cadenas)."""
         d = {**PAPER, "banda_una_vez": True}
-        self.assertTrue(self.tb._es_variante(d))
-        self.assertFalse(self.tb._de_la_tabla(d))
-        self.assertFalse(self.tb._de_rejillas(d))
+        self.assertFalse(self.tb._es_variante(d))
+        self.assertTrue(self.tb._de_la_tabla(d))
+        self.assertTrue(self.tb._de_rejillas(d))
         self.assertFalse(self.tb._es_variante({**PAPER, "banda_una_vez": False}))
 
 

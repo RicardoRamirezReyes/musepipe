@@ -17,7 +17,7 @@ Las razones intrinsecas son las del caso B de Storey & Hummer (1995), en el
 nodo T = 10^4 K, n_e = 10^2 cm^-3 (Halpha/Hbeta = 2.863), y se barre
 T = 5000-20000 K, n_e = 10^2-10^6 cm^-3 para declarar cuanto dependen de eso.
 Una Paschen cuya ventana de G2 se solapa con la de otra linea del catalogo
-(el triplete de Ca II) no se usa: su limite no es solo de Paschen.
+(el triplete de Ca II, O I 8446) no se usa: su limite no es solo de Paschen.
 
 Hasta el 2026-10-12 la cota de Paschen del paper («15-21 mag») no salia de
 ningun codigo (`docs/2026-10-12_e4_extractores_de_produccion.md`).
@@ -27,8 +27,12 @@ del 99 % del filtro adaptado (`flux_upper_limit_99`, la regla de E3 v2), con la 
 la nula que manda (controles, placebos o el presupuesto propagado). Si la tabla de G2 es
 de antes de la v4 y no lo trae, se usa el de 5 sigma de integracion directa, como hasta
 ahora, y se dice cual (`limite`). El flujo de Halpha sigue siendo el de integracion
-directa de G2: es el mayor de los dos estimadores, asi que las dos cotas salen por el
-lado menos restrictivo.
+directa de G2, el mayor de sus tres estimadores (integracion directa, ajuste gaussiano y
+filtro adaptado). Eso da las dos cotas MAS estrictas, no las menos: un Halpha mayor sube
+la cota inferior de A_V que da Hbeta y baja la superior que dan las Paschen. En ROXs 12 b
+(2026-12-02) el ajuste gaussiano afloja las dos unas 0.1 mag y el filtro adaptado unas
+0.55 mag. Hasta esa fecha esta docstring decia lo contrario («salen por el lado menos
+restrictivo»), y el texto del paper lo repetia.
 
     python scripts/paper_cifras_extincion.py
 """
@@ -80,6 +84,8 @@ def cotas_de_lineas(obj, ccm):
     if ha["status"] != "detected":
         return {"objeto": obj.nombre, "nota": f"Halpha {ha['status']}: sin cota de lineas"}
     f_ha = float(ha["flux_direct"])
+    from scripts import suelo_cromosferico as _sc          # cambio 10: sin el factor de la noche mala (lo lleva la cadena)
+    _sc.sin_factor_linea()
     k_ha = ccm.a_lambda_over_av(float(ha["rest_A"]))
     out = {"objeto": obj.nombre, "f_ha_direct_cgs": f_ha * escala}
 

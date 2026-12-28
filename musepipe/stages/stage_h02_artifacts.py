@@ -14,9 +14,13 @@ from astropy.io import fits
 from ..config import load_run_config
 from ..io import get_cube_data, read_json, read_wavelength_axis, write_json
 from ..paths import RunPaths
+from ..positions import positions_qc_path
+from ..placebo_windows import placebo_centers_A, rule_summary
 from ..psf import evaluate_psf_model
+from .stage08c_look_elsewhere import empirical_fap, parametric_fap
 from .stage_h01_detect import (
     DEFAULT_TEMPLATE_WIDTH_FACTORS,
+    FAP_ESTIMATORS,
     HALPHA_REST_A,
     analyze_halpha_method,
     load_h01_controls,
@@ -31,11 +35,17 @@ from .stage_h01_detect import (
 from .stage_h01_detect import (
     _product_paths_from_config as _h01_product_paths_from_config,
 )
+from .stage_h01_detect import _control_residuals as _h01_control_residuals
+from .stage_h01_detect import _good_detection_mask as _h01_good_detection_mask
 from .stage_h01_detect import _rv_err_from_config as _h01_rv_err_from_config
 from .stage_h01_detect import _rv_from_config as _h01_rv_from_config
 
 
+#: los cuatro centros de la spec E2 v2. Ya NO son el defecto: desde la spec E2 v3 los centros salen de la regla de
+#: `musepipe/placebo_windows.py` (6200 cae sobre las cabezas de TiO); un run puede declarar los suyos.
 PLACEBO_CENTERS_A = (6200.0, 6400.0, 6700.0, 7100.0)
+#: T5 falla si la fraccion de controles con FAP < h02_detection_fap es improbable bajo una cola bien calibrada
+T5_BINOMIAL_ALPHA = 0.01
 ARTIFACT_THRESHOLD_CHANNELS = 2
 
 
@@ -121,7 +131,6 @@ def stage_h02_config_from_run(
     cfg["run_id"] = run_config.run_id
     cfg["project_root"] = str(run_config.paths.project_root)
     cfg.setdefault("h02_artifact_threshold_channels", ARTIFACT_THRESHOLD_CHANNELS)
-    cfg.setdefault("h02_placebo_centers_A", list(PLACEBO_CENTERS_A))
     cfg.setdefault("h02_detection_fap", cfg.get("h01_detection_fap", 0.01))
     cfg.setdefault("h02_n_exposures", cfg.get("n_exposures", 1))
     cfg.setdefault("h02_stamp_half_size_px", 5)
@@ -364,12 +373,15 @@ def t4_parameter_stability(variant_rows, *, threshold_dz=1.0):
     }
 
 
-def t5_placebo_calibration(placebo_rows, *, detection_fap=0.01):
+def t5_placebo_calibration(placebo_rows, *, detection_fap=0.01, fap_field="global_empirical_fap"):
+    """Las ventanas sin linea EN EL OBJETO. Desde la spec E2 v3 es un diagnostico que no bloquea: un rasgo de la
+    fotosfera (TiO, el continuo de una M brillante) no es un fallo de calibracion. La prueba es la de los controles
+    (`t5_controls_calibration`)."""
     rows = list(placebo_rows or [])
-    ran = [row for row in rows if row.get("status", "ran") == "ran" and row.get("global_empirical_fap") is not None]
+    ran = [row for row in rows if row.get("status", "ran") == "ran" and row.get(fap_field) is not None]
     if not ran:
         return {"status": "unavailable", "reason": "no_placebo_in_spectral_range", "placebo_max_fap_global": None, "any_above_threshold": None, "rows": rows}
-    faps = np.asarray([float(row["global_empirical_fap"]) for row in ran], dtype=np.float64)
+    faps = np.asarray([float(row[fap_field]) for row in ran], dtype=np.float64)
     any_hit = bool(np.any(faps < float(detection_fap)))
     return {
         "status": "fail" if any_hit else "pass",
@@ -497,9 +509,12 @@ def _psf_stamp(psf_model, wave_A, shape, center_yx):
 
 
 def _compute_t2_from_files(paths, cfg, signal_wave_A):
+    # Fuera del try (cambio 7): sin el documento de C1p con `companion_position_from = "psf"`, E2 para; no deja T2
+    # «unavailable» en silencio.
+    positions_path = positions_qc_path(paths["stage01c_qc_json"], cfg)
     try:
         cube, wave, cube_path = _load_signal_cube_and_wave(paths)
-        qc01c = read_json(paths["stage01c_qc_json"])
+        qc01c = read_json(positions_path)
         psf_model = read_json(paths["psf_model_json"])
         yx = _companion_yx_from_qc(qc01c)
         channel = _nearest_index(wave, signal_wave_A)
@@ -523,6 +538,82 @@ def _compute_t2_from_files(paths, cfg, signal_wave_A):
         }
 
 
+def _leave_one_out_faps(null_maxima, *, fap_estimator="parametric", family="gumbel"):
+    """La FAP de cada control contra la nula de los DEMAS, con el estimador que E1 declara."""
+    z = np.asarray(null_maxima, dtype=np.float64)
+    z = z[np.isfinite(z)]
+    faps = []
+    for i in range(z.size):
+        resto = np.delete(z, i)
+        if str(fap_estimator) == "parametric":
+            faps.append(parametric_fap(z[i], resto, family=family)["fap"])
+        else:
+            faps.append(empirical_fap(z[i], resto))
+    return np.asarray(faps, dtype=np.float64)
+
+
+def t5_controls_calibration(null_maxima_by_method, *, detection_fap=0.01, fap_estimator="parametric",
+                            family="gumbel", alpha=T5_BINOMIAL_ALPHA):
+    """T5 de la spec E2 v3: la cola de E1 calibrada en ventanas sin linea, con los CONTROLES.
+
+    `null_maxima_by_method` es `{metodo: {centro_A: maximos de z de los controles en esa ventana}}` (los
+    `null_maxima` de `analyze_halpha_method` con `rest_A = centro`). En cada ventana cada control se compara con la
+    nula de los otros (la misma familia que E1); si la cola esta bien, una fraccion `detection_fap` de esas FAP cae
+    por debajo de `detection_fap`. Por metodo, binomial de una cola: falla si P(X >= k) < `alpha`.
+
+    Con el estimador empirico el suelo de la FAP es 1/n > `detection_fap` con los 33 controles: ningun control puede
+    cruzar y la prueba no puede fallar, asi que se dice `unavailable` en vez de dar un `pass` que no prueba nada.
+    """
+    from scipy import stats
+
+    if str(fap_estimator) not in FAP_ESTIMATORS:
+        raise ValueError(f"unknown h01_fap_estimator {fap_estimator!r}; admitted: {sorted(FAP_ESTIMATORS)}")
+    p0 = float(detection_fap)
+    por_metodo = {}
+    for method, por_centro in (null_maxima_by_method or {}).items():
+        hits = trials = 0
+        ventanas = []
+        for center_A, valores in sorted(por_centro.items()):
+            z = np.asarray(valores, dtype=np.float64)
+            z = z[np.isfinite(z)]
+            if z.size < 9:  # la Gumbel de dos parametros pide >= 8 en la nula de cada control
+                ventanas.append({"center_A": float(center_A), "n_controls": int(z.size),
+                                 "status": "insufficient_controls"})
+                continue
+            if str(fap_estimator) == "empirical" and 1.0 / z.size >= p0:
+                ventanas.append({"center_A": float(center_A), "n_controls": int(z.size),
+                                 "status": "empirical_floor_above_detection_fap"})
+                continue
+            faps = _leave_one_out_faps(z, fap_estimator=fap_estimator, family=family)
+            k = int(np.sum(np.isfinite(faps) & (faps < p0)))
+            n = int(np.sum(np.isfinite(faps)))
+            hits += k
+            trials += n
+            ventanas.append({"center_A": float(center_A), "n_controls": n, "n_below": k,
+                             "min_fap": float(np.nanmin(faps)) if n else None, "status": "ran"})
+        if trials == 0:
+            por_metodo[method] = {"status": "unavailable", "n_trials": 0, "n_below": 0, "windows": ventanas}
+            continue
+        p = float(stats.binom.sf(hits - 1, trials, p0)) if hits > 0 else 1.0
+        por_metodo[method] = {
+            "status": "fail" if p < float(alpha) else "pass",
+            "n_trials": int(trials),
+            "n_below": int(hits),
+            "fraction_below": float(hits / trials),
+            "expected_fraction": p0,
+            "binomial_p": p,
+            "windows": ventanas,
+        }
+    estados = [v["status"] for v in por_metodo.values()]
+    if not estados or all(e == "unavailable" for e in estados):
+        motivo = ("empirical_estimator_floor_above_detection_fap" if str(fap_estimator) == "empirical"
+                  else "no_placebo_window_with_enough_controls")
+        return {"status": "unavailable", "reason": motivo, "by_method": por_metodo}
+    return {"status": "fail" if "fail" in estados else "pass",
+            "failing_methods": sorted(m for m, v in por_metodo.items() if v["status"] == "fail"),
+            "by_method": por_metodo}
+
+
 def _compute_t5_placebos(paths, cfg):
     try:
         qc00 = read_json(paths["stage00q_qc_json"])
@@ -541,8 +632,26 @@ def _compute_t5_placebos(paths, cfg):
             [{"status": "unavailable", "reason": f"could_not_run_placebos:{exc}"}],
             detection_fap=float(cfg.get("h02_detection_fap", 0.01)),
         )
+    detection_fap = float(cfg.get("h02_detection_fap", 0.01))
+    fap_estimator = str(cfg.get("h01_fap_estimator", "empirical"))
+    family = str(cfg.get("h01_fap_family", "gumbel"))
+    declarados = cfg.get("h02_placebo_centers_A")
+    if declarados is None:
+        centros, fuente = placebo_centers_A(), "rule (musepipe/placebo_windows.py)"
+    else:
+        centros, fuente = [float(c) for c in declarados], "config.h02_placebo_centers_A"
     rows = []
-    for center_A in cfg.get("h02_placebo_centers_A", PLACEBO_CENTERS_A):
+    nulas = {}
+    continuo = float(cfg.get("h01_continuum_window_A", 80.0))
+    residuos = {}
+    for method in products:
+        try:
+            residuos[method] = _h01_control_residuals(
+                np.asarray(products[method].wave_A, dtype=np.float64), controls[method],
+                _h01_good_detection_mask(products[method]), continuum_window_A=continuo)
+        except Exception:  # sin residuos precalculados, analyze_halpha_method los calcula y falla igual que antes
+            residuos[method] = None
+    for center_A in centros:
         for method in products:
             try:
                 result = analyze_halpha_method(
@@ -555,7 +664,9 @@ def _compute_t5_placebos(paths, cfg):
                     rest_A=float(center_A),
                     search_half_width_kms=float(cfg.get("h01_search_half_width_kms", 500.0)),
                     width_factors=cfg.get("h02_template_width_factors", DEFAULT_TEMPLATE_WIDTH_FACTORS),
-                    continuum_window_A=float(cfg.get("h01_continuum_window_A", 80.0)),
+                    continuum_window_A=continuo,
+                    parametric_family=family,
+                    control_residuals=residuos.get(method),
                 )
                 rows.append(
                     {
@@ -563,12 +674,34 @@ def _compute_t5_placebos(paths, cfg):
                         "method": method,
                         "status": "ran",
                         "global_empirical_fap": result.row["global_empirical_fap"],
+                        "global_parametric_fap": result.row.get("global_parametric_fap"),
                         "matched_z": result.row["matched_z"],
                     }
                 )
+                nulas.setdefault(method, {})[float(center_A)] = result.null_maxima
             except ValueError:
                 rows.append({"center_A": float(center_A), "method": method, "status": "skipped_outside_range"})
-    return t5_placebo_calibration(rows, detection_fap=float(cfg.get("h02_detection_fap", 0.01)))
+    controles = t5_controls_calibration(nulas, detection_fap=detection_fap, fap_estimator=fap_estimator,
+                                        family=family)
+    objeto = t5_placebo_calibration(rows, detection_fap=detection_fap, fap_field=FAP_ESTIMATORS[fap_estimator])
+    return {
+        # el estado es el de los controles; el objeto es diagnostico (spec E2 v3)
+        "status": controles["status"],
+        "reason": controles.get("reason"),
+        "design": "controls_leave_one_out (spec E2 v3)",
+        "centers_A": centros,
+        "centers_source": fuente,
+        "rule": rule_summary(),
+        "fap_estimator": fap_estimator,
+        "detection_fap": detection_fap,
+        "binomial_alpha": T5_BINOMIAL_ALPHA,
+        "controls": controles,
+        "object_diagnostic_status": objeto["status"],
+        # claves de la spec v2, ahora del objeto y sin bloquear
+        "placebo_max_fap_global": objeto["placebo_max_fap_global"],
+        "any_above_threshold": objeto["any_above_threshold"],
+        "rows": objeto["rows"],
+    }
 
 
 def _overall_status(t1, t2, t3, t4, t5):
@@ -643,7 +776,14 @@ def compute_stage_h02_products(config, paths=None) -> StageH02Product:
             "(spec sec.2 repurposing); overall reinterpreted, overall_raw retained."
         )
     if t5["status"] == "fail":
-        qc["open_issues"].append("T5 placebo failure: E1 FAP calibration is suspect and blocks E1/E3.")
+        qc["open_issues"].append(
+            "T5 placebo failure: on the controls, in line-free windows, more maxima cross E1's FAP criterion than "
+            f"the tail allows (methods: {', '.join(t5.get('controls', {}).get('failing_methods', [])) or 'n/a'}); "
+            "E1 FAP calibration is suspect and blocks E1/E3.")
+    if t5.get("any_above_threshold"):
+        qc["open_issues"].append(
+            "T5 diagnostic (non-blocking): the OBJECT crosses E1's FAP criterion in at least one line-free window; "
+            "see t5.rows (photospheric structure is the usual reason).")
     if qc["overall"] == "mixed":
         qc["open_issues"].append("At least one applicable artifact axis is unavailable or mixed; user checkpoint required.")
     figures = {}
@@ -711,17 +851,23 @@ def _plot_t5_placebos(qc, path):
     matplotlib.use("Agg", force=True)
     import matplotlib.pyplot as plt
 
-    rows = [row for row in qc["t5"].get("rows", []) if row.get("global_empirical_fap") is not None]
+    t5 = qc["t5"]
+    por_metodo = (t5.get("controls") or {}).get("by_method") or {}
+    medidos = {m: v for m, v in por_metodo.items() if v.get("n_trials")}
     fig, ax = plt.subplots(figsize=(7, 3), constrained_layout=True)
-    if rows:
-        labels = [f"{row['method']}@{row['center_A']:.0f}" for row in rows]
-        faps = [float(row["global_empirical_fap"]) for row in rows]
-        ax.bar(np.arange(len(rows)), faps, color="tab:purple")
-        ax.axhline(0.01, color="tab:red", ls="--", lw=1)
-        ax.set_xticks(np.arange(len(rows)), labels, rotation=45, ha="right", fontsize=7)
-        ax.set_ylabel("global FAP")
+    if medidos:
+        nombres = list(medidos)
+        frac = [100.0 * float(medidos[m]["fraction_below"]) for m in nombres]
+        colores = ["tab:red" if medidos[m]["status"] == "fail" else "tab:purple" for m in nombres]
+        ax.bar(np.arange(len(nombres)), frac, color=colores)
+        ax.axhline(100.0 * float(t5.get("detection_fap", 0.01)), color="0.3", ls="--", lw=1, label="expected")
+        ax.set_xticks(np.arange(len(nombres)), nombres, rotation=30, ha="right", fontsize=8)
+        ax.set_ylabel("controls below the FAP criterion [%]")
+        ax.set_title(f"T5 on the controls, {len(t5.get('centers_A', []))} line-free windows: {t5['status']}",
+                     fontsize=9)
+        ax.legend(fontsize=7)
     else:
-        ax.text(0.5, 0.5, qc["t5"].get("reason", qc["t5"]["status"]), ha="center", va="center")
+        ax.text(0.5, 0.5, str(t5.get("reason") or t5["status"]), ha="center", va="center")
         ax.set_axis_off()
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=160)
@@ -788,6 +934,7 @@ __all__ = [
     "t2_spatial_coherence",
     "t3_temporal_stability",
     "t4_parameter_stability",
+    "t5_controls_calibration",
     "t5_placebo_calibration",
     "write_stage_h02_products",
 ]

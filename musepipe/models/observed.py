@@ -33,6 +33,30 @@ G2_TABLE = "g2_line_measurements.csv"
 #: propias de las bibliotecas sin corrección telúrica no cambian.
 DEFAULT_TELLURIC_BANDS_A = ((6860.0, 6960.0), (7590.0, 7700.0))
 
+#: Cómo se lleva el MODELO a los bins del ajuste binado (clave ``g3_binned_model``).
+#:
+#: ``"bin_edges"`` (por defecto, lo de siempre): el modelo se promedia sobre bins
+#: cuyos bordes son los puntos medios entre los CENTROS de los bins que quedan
+#: (:func:`musepipe.models.prep._bin_edges`). Junto a un hueco (una banda telúrica,
+#: un bin caído) o en un bin con canales enmascarados, el modelo y el dato no
+#: cubren los mismos canales: una plantilla binada como un dato y comparada con
+#: su propio modelo no da χ² = 0.
+#:
+#: ``"same_channels"`` (cambio 19 de la re-corrida final, 2026-12-27): el modelo
+#: se prepara en la rejilla de canales y se promedia, en cada bin, sobre los MISMOS
+#: canales que el dato (media simple, como el dato). Medido fuera de los runs
+#: (``~/muse_sesion_20261227/bondad_mismos_canales/``): en ROXs 12 b la plantilla
+#: M8 pasa de χ²ν 3.77 (no pasa, umbral 3.25) a 2.09 (pasa, umbral 2.62).
+MODEL_BINNINGS = ("bin_edges", "same_channels")
+
+
+def model_binning_from_cfg(cfg) -> str:
+    """Valor de ``g3_binned_model`` (sin la clave, ``"bin_edges"``); otro valor es un error."""
+    value = (cfg or {}).get("g3_binned_model", MODEL_BINNINGS[0])
+    if value not in MODEL_BINNINGS:
+        raise RuntimeError(f"g3_binned_model desconocido: {value!r} (válidos: {MODEL_BINNINGS})")
+    return str(value)
+
 
 @dataclass(frozen=True)
 class FitSpectrum:
@@ -44,6 +68,11 @@ class FitSpectrum:
     Canal a canal (``bin_channels = 1``, plan 2026-09-23) cada canal pesa
     σ²·(n/n_eff) y E[χ²] = Σ n_eff/n: ``n_dof = n_eff`` (efectivos). ``None``
     (llamadores antiguos) = ``n_bins``.
+
+    ``channel_wave`` y ``bin_members`` (cambio 19, ``g3_binned_model =
+    "same_channels"``): la rejilla de canales y, por bin, los índices de los
+    canales cuya media es el dato de ese bin. Con ellos el modelo se promedia
+    sobre esos mismos canales; sin ellos (``None``), como siempre.
     """
 
     wave_bin: np.ndarray
@@ -56,6 +85,13 @@ class FitSpectrum:
     bin_channels: int | None = None
     resolution: dict | None = None
     dof_weight: np.ndarray | None = None
+    channel_wave: np.ndarray | None = None
+    bin_members: tuple | None = None
+
+    @property
+    def same_channels(self) -> bool:
+        """El modelo se promedia sobre los mismos canales que el dato."""
+        return self.channel_wave is not None and self.bin_members is not None
 
     @property
     def dof_base(self) -> float:
@@ -217,6 +253,7 @@ def rebin_for_fit(wave, flux, err, mask, cov, *, n_channels, wave_range,
         raise RuntimeError(f"no channels within wave_range {wave_range}")
 
     wave_bin, flux_bin, err_bin, blocks_used, ratio_bin = [], [], [], [], []
+    members = []
     n_eff_total = 0.0
     for start in range(0, in_range.size, int(n_channels)):
         chans = in_range[start:start + int(n_channels)]
@@ -242,6 +279,7 @@ def rebin_for_fit(wave, flux, err, mask, cov, *, n_channels, wave_range,
         err_bin.append(float(np.sqrt(var)))
         blocks_used.append(k)
         ratio_bin.append(ratio)
+        members.append(chans[keep])
         n_eff_total += n_keep * ratio
 
     return {
@@ -250,6 +288,8 @@ def rebin_for_fit(wave, flux, err, mask, cov, *, n_channels, wave_range,
         "n_eff_total": float(n_eff_total),
         "blocks_used": np.asarray(blocks_used, dtype=int),
         "neff_over_n_bin": np.asarray(ratio_bin, dtype=float),
+        # los canales (índices en ``wave``) cuya media es cada bin: cambio 19
+        "members": tuple(members),
     }
 
 
@@ -332,13 +372,21 @@ DEFAULT_BIN_CHANNELS = 1
 
 
 def fit_spectrum_from_inputs(inputs, *, n_channels, wave_range, max_masked_frac=0.5,
-                             data_kernel_fwhm_A=None, resolution=None) -> FitSpectrum:
+                             data_kernel_fwhm_A=None, resolution=None,
+                             model_binning=MODEL_BINNINGS[0]) -> FitSpectrum:
     """Build the fit-ready spectrum from :func:`load_fit_inputs`.
 
     ``data_kernel_fwhm_A`` (scalar or callable of λ): degrade the DATA first
     (:func:`degrade_observed`) — the per-library test of a library coarser
     than MUSE. ``resolution`` is recorded as is in the FitSpectrum.
+
+    ``model_binning`` (:data:`MODEL_BINNINGS`): con ``"same_channels"`` y más de
+    un canal por bin, el espectro lleva los canales de cada bin para que el
+    modelo se promedie sobre ellos (cambio 19). El dato binado es el mismo.
     """
+    if model_binning not in MODEL_BINNINGS:
+        raise RuntimeError(f"model_binning desconocido: {model_binning!r} "
+                           f"(válidos: {MODEL_BINNINGS})")
     wave, flux, err, mask = (inputs["wave"], inputs["flux"], inputs["err"],
                              inputs["mask"])
     neff_ch = None
@@ -372,11 +420,16 @@ def fit_spectrum_from_inputs(inputs, *, n_channels, wave_range, max_masked_frac=
                              "inter-bin correlation neglected (D8)"}
     if prov_deg is not None:
         prov["data_degraded"] = prov_deg
+    same = model_binning == "same_channels" and not native
+    if same:
+        prov["model_binning"] = "same_channels"
     return FitSpectrum(reb["wave_bin"], reb["flux_bin"], reb["err_bin"],
                        reb["n_bins"], reb["n_eff_total"], prov, n_dof=n_dof,
                        bin_channels=int(n_channels), resolution=resolution,
                        dof_weight=(reb["neff_over_n_bin"] if native
-                                   else np.ones(reb["n_bins"])))
+                                   else np.ones(reb["n_bins"])),
+                       channel_wave=(np.asarray(wave, float) if same else None),
+                       bin_members=(reb["members"] if same else None))
 
 
 def fit_spectrum(cfg, run_paths, *, n_channels=None, data_kernel_fwhm_A=None,
@@ -389,7 +442,8 @@ def fit_spectrum(cfg, run_paths, *, n_channels=None, data_kernel_fwhm_A=None,
     return fit_spectrum_from_inputs(
         inputs, n_channels=n, wave_range=cfg.get("g3_fit_wave_range_A"),
         max_masked_frac=float(cfg.get("g3_fit_bin_max_masked_frac", 0.5)),
-        data_kernel_fwhm_A=data_kernel_fwhm_A, resolution=resolution)
+        data_kernel_fwhm_A=data_kernel_fwhm_A, resolution=resolution,
+        model_binning=model_binning_from_cfg(cfg))
 
 
 def plot_fit_spectrum(out_path, *, wave, flux, mask, fit_spec, wave_range):
@@ -427,7 +481,8 @@ def plot_fit_spectrum(out_path, *, wave, flux, mask, fit_spec, wave_range):
 
 
 __all__ = [
-    "DEFAULT_BIN_CHANNELS", "DEFAULT_TELLURIC_BANDS_A", "FitSpectrum", "build_fit_masks", "degrade_observed",
-    "fit_spectrum", "fit_spectrum_from_inputs", "load_final_spectrum", "load_fit_inputs",
+    "DEFAULT_BIN_CHANNELS", "DEFAULT_TELLURIC_BANDS_A", "FitSpectrum", "MODEL_BINNINGS", "build_fit_masks",
+    "degrade_observed", "fit_spectrum", "fit_spectrum_from_inputs", "load_final_spectrum", "load_fit_inputs",
+    "model_binning_from_cfg",
     "neff_over_n_per_channel", "plot_fit_spectrum", "rebin_for_fit",
 ]

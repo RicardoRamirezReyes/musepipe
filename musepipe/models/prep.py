@@ -221,6 +221,32 @@ def prepare_template_base(template, wave_out, *, lsf_fwhm_A, template_fwhm_A=Non
     return out, mismatch
 
 
+def bin_channel_model(base, members):
+    """Media simple, por bin, de un modelo dado canal a canal, sobre los canales de ``members``.
+
+    Es lo que :func:`musepipe.models.observed.rebin_for_fit` hace con el dato: así
+    el modelo y el dato de cada bin cubren los mismos canales (cambio 19). Un bin
+    con algún canal sin modelo (NaN) queda en NaN.
+    """
+    base = np.asarray(base, dtype=np.float64)
+    return np.array([np.mean(base[np.asarray(m, dtype=int)]) if len(m) else np.nan
+                     for m in members], dtype=np.float64)
+
+
+def prepare_template_base_same_channels(template, channel_wave, members, **kw):
+    """Como :func:`prepare_template_base`, para un ajuste en bins cuyo dato es la
+    media de ciertos canales: la plantilla se prepara en la rejilla de canales
+    (mismos argumentos) y se promedia sobre ESOS canales.
+
+    :func:`prepare_template_base` sobre la rejilla de bins promedia la plantilla
+    entre los puntos medios de los centros de los bins que quedan; junto a un
+    hueco o en un bin con canales enmascarados eso no es lo que cubre el dato.
+    Lejos de los huecos las dos dan lo mismo.
+    """
+    base, mismatch = prepare_template_base(template, np.asarray(channel_wave, float), **kw)
+    return bin_channel_model(base, members), mismatch
+
+
 def apply_extinction(flux, wave_out, extinction, av):
     """Redden a model toward the data: × 10^(−0.4 A_λ)."""
     if extinction is None or not av:
@@ -253,6 +279,7 @@ def prepare_template(template, wave_out, *, lsf_fwhm_A, extinction=None, av=0.0,
     return (flux, mismatch) if return_flag else flux
 
 
-__all__ = ["VARIABLE_KERNEL_CHUNK_A", "apply_extinction", "degrade_to_lsf",
+__all__ = ["VARIABLE_KERNEL_CHUNK_A", "apply_extinction", "bin_channel_model", "degrade_to_lsf",
            "degrade_variable", "prepare_template", "prepare_template_base",
-           "resample_conserve_flux", "template_fwhm_function"]
+           "prepare_template_base_same_channels", "resample_conserve_flux",
+           "template_fwhm_function"]

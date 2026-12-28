@@ -17,7 +17,7 @@ from .config import load_run_config
 from .stage_registry import STAGES
 from .extraction.aperture import sha256_file
 from .extraction.product import SpectrumProduct
-from .io import read_json
+from .io import read_json, stamp_code_provenance, write_text_atomic
 from .paths import RunPaths
 
 
@@ -273,9 +273,8 @@ def _json_ready(value):
 def write_json_deterministic(path, payload):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(_json_ready(payload), handle, indent=2, sort_keys=True)
-        handle.write("\n")
+    payload = stamp_code_provenance(path, _json_ready(payload))
+    write_text_atomic(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def write_csv_deterministic(path, rows, fieldnames):

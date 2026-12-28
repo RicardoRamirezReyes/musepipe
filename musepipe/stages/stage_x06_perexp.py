@@ -52,6 +52,7 @@ from ..growth_curve import resolve_flux_convention
 from ..io import read_json, write_json
 from ..observations import resolve_observation_plan
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from ..qc.cube_qc import sha256_file
 from ..stats import robust_sigma_axis0
 from .stage_e01_perobs import _positions_in_window, load_aligned_exposure
@@ -160,7 +161,10 @@ def stage_x06_config_from_run(run_id=None, *, project_root=None, overrides=None,
     cfg.setdefault("x06_apertures", x01.get("x01_apertures"))
     cfg.setdefault("x06_annulus_bkg_px", list(x01.get("x01_annulus_bkg_px",
                                                       ANNULUS_BKG_FALLBACK_PX)))
-    cfg.setdefault("x06_n_controls", int(x01.get("x01_n_controls", 8)))
+    # El numero de controles es el de C2 (`x01_control_apertures`, 38 posiciones en los runs = 33 controles tras
+    # excluir las de menos de 25 grados del compañero). Antes se leia `x01_n_controls`, una clave que C2 no tiene y
+    # ningun run declara: siempre 8 posiciones, 7 controles (cambio 15 de la re-corrida final, 2026-12-22).
+    cfg.setdefault("x06_n_controls", int(x01.get("x01_control_apertures", 8)))
     cfg.setdefault("x06_norm_radius_px", float(cfg.get("psf_norm_radius_px", 25.0)))
     cfg.setdefault("x06_group_by", "none")
     cfg.setdefault("x06_combine", "invvar")
@@ -282,8 +286,9 @@ def combine_measurements(valores, pesos_plan, sigma_peso, ley):
     return w, (float(n) if ley == "sum" else 1.0)
 
 
-def _positions(paths, plan):
-    qc = read_json(paths["stage01c_qc_json"])
+def _positions(paths, plan, cfg=None):
+    # `companion_position_from` (cambio 7): con "psf", la posición de C1p; sin la clave (o sin cfg), la de B3.
+    qc = read_json(positions_qc_path(paths["stage01c_qc_json"], cfg))
     positions_yx = {"primary": tuple(map(float, qc["primary"]["pos_yx"])),
                     "companion": tuple(map(float, qc["companion"]["pos_yx"]))}
     if qc.get("field_source") is not None:
@@ -376,7 +381,7 @@ def compute_stage_x06_products(config, paths=None) -> StageX06Product:
             f"{len(faltan)} exposiciones del plan no tienen modelo en la mezcla: {faltan[:3]}..."
         )
 
-    star_yx, comp_yx, frame_shape = _positions(paths, plan)
+    star_yx, comp_yx, frame_shape = _positions(paths, plan, cfg)
     npix = int(plan.crop_npix)
     controles = same_radius_control_positions(
         comp_yx, star_yx, npix, npix, n_positions=int(cfg["x06_n_controls"]),
@@ -591,7 +596,7 @@ def compute_stage_x06_products(config, paths=None) -> StageX06Product:
             "psf_model_mixture_sha256": sha256_file(paths["psf_model_mixture_json"]),
             "observation_plan": str(obs.source),
             "observation_plan_sha256": plan_sha,
-            "positions_from": str(paths["stage01c_qc_json"]),
+            "positions_from": str(positions_qc_path(paths["stage01c_qc_json"], cfg)),
             "n_exposures": int(len(obs.exposures)),
         },
         "convention": {

@@ -63,3 +63,13 @@ catalog is in cgs, so guessing the unit turns a cube in other units into a
 3. M3 must run on a **total-flux PRIMARY spectrum from a flux-calibrated cube**
    (the psffit "star" amplitude is not total flux — a smoke test gave factor
    ≈0.51, indicative only).
+4. **These are photon responses** (2026-11-09). The catalogue reference
+   `f_ν·c/pivot²` uses the photon pivot (RP 7769.02 Å; the energy formula gives
+   7659.19 Å), so the synthetic mean is `∫F·S·λ dλ / ∫S·λ dλ`, also in the
+   extrapolated tail. Until 2026-11-09 M3 used `∫F·S/∫S`, 2.8–3.6 % low on the
+   red primaries of this project. `m3_band_weighting: "energy"` reproduces it.
+5. **The growth curve must flatten** (2026-11-09). The primary's NFM halo still
+   grows at 2″, which is all a 200 px cube allows; measure on a wider crop of the
+   same combination (`m3_cube`). The QC says whether the curve converged
+   (`growth_converged`, `growth_last_step_frac`); an unconverged factor is a lower
+   bound and is never green. See `docs/2026-11-09_flujo_absoluto_gaia_y_marco.md`.

@@ -53,7 +53,9 @@ historical run only.
 
 Stages are lettered blocks, each with a frozen spec in `docs/spec_<ID>_codex_*.md` (read
 the highest version — today `spec_A3_v3_*`, `spec_C1_v2_*`, `spec_C4_v2_*`, `spec_D1_v4_*`,
-`spec_E1_v2_*`, `spec_E2_v2_*`, `spec_E3_v2_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v4_*`)
+`spec_E1_v2_*`, `spec_E2_v4_*` (which amends v3), `spec_E3_v3_*`, `spec_E4_v5_*` (which amends v4), `spec_G2_v5_*`
+(which amends v4); E2 v3, E3 v3 and G2 v5 come from the audit of 2026-11-18, `docs/2026-11-20_recorrida_auditoria.md`;
+E2 v4 replaces T5's molecular-band list, written from memory, with one verified against the sources (2026-11-22))
 and a JSON QC product under `runs/<RUN>/stages/`:
 
 - **A1–A4** reduction: esorex raw reduction → ZAP sky decision → telluric → cube QC (M1–M5).
@@ -264,6 +266,11 @@ So that a new test does not scatter (structure audit, `docs/2026-10-29_auditoria
   paper tables: `_de_la_tabla`/`_de_rejillas` keep only chains whose json keys are all known and paper-valued), and
   `modelo_de_cadena` reads it back. Comparing a batch of chains is a new script (like `mascaras_muse_compara.py`),
   not another `teff_bayes` subcommand. `ajusta` refuses to overwrite a label and records its provenance in the json.
+  **One exception, by the author's decision 5 (2026-11-05):** the band weight (`--banda-una-vez`, json `banda_una_vez`)
+  is the paper's reference form, so it is in `CLAVES_JSON`, not `VARIANTES_JSON`. The form comes from the chain set:
+  `scripts/cadenas_con_peso.py` gathers the weighted twins under the labels of the paper chains
+  (`~/muse_sesion_20261105/cadenas_con_peso`), the usual folders give the unweighted form that the paper also quotes,
+  and `teff_bayes.forma_peso` stops any script that mixes the two.
 - **Chains, batches and analysis outputs** live outside the repo, in a session folder; test chains get their own
   folder, never inside the paper chains (`halpha_criterios` draws from one RNG in file order).
 - **A new test** is a new file `tests/test_<script>_<check>.py` that finds data and loads scripts through
@@ -274,7 +281,10 @@ So that a new test does not scatter (structure audit, `docs/2026-10-29_auditoria
 
 - **Noise**: never use the cube's `STAT` extension directly as σ, and never assume
   neighbouring pixels or channels are independent. In the two paper runs STAT underestimates
-  aperture noise 7–8× per spaxel; spatial inflation is ~5.5× (3×3) / ~19× (5×5); spectral
+  aperture noise 7–8× per spaxel; spatial inflation from resampling is ~1.7× (3×3) / ~1.8× (5×5),
+  measured on differences of adjacent channels (G1 measures it that way since the audit of 2026-11-18;
+  a G1 QC without `spatial_inflation_method` took it on a median continuum image — 5.5× / 19× — and
+  measured the halo, not the noise: do not use it); spectral
   n_eff/n is 0.73 (ROXs 12 b) and 0.67 (ROXs 42B b) with C4 v2 (`decoupled_c0`). It was 0.38
   in 42B b with the shared plane, whose pedestal correlated the channels: n_eff/n is a property
   of the extraction, not only of the cube. σ is always

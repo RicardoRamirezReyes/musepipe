@@ -30,7 +30,9 @@ def _load_json(path: Path) -> dict[str, object]:
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from musepipe.io import write_json
+
+    write_json(path, payload, indent=2, sort_keys=True, trailing_newline=True)
 
 
 def _products(output_dir: Path) -> dict[str, list[str]]:

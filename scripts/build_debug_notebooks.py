@@ -188,7 +188,7 @@ INLINE_SOURCES = {
             "fit_moffat_image", "evaluate_moffat_fit", "evaluate_moffat_scene",
             "companion_ring_metric",
             "smooth_parameter", "eval_smoothed_parameter", "build_psf_model_document",
-            "_psfao_image_cached", "_psfao_wave_bin_A", "_psfao_grid_npix",
+            "_psfao_image_cached", "_psf_spline_coefficients", "_psfao_wave_bin_A", "_psfao_grid_npix",
             "_psfao_params_at", "_evaluate_psfao",
             # La forma `mixture` (la PSF del combinado como media pesada de las de
             # cada exposicion) entra por `evaluate_psf_model`: si no viajara, la
@@ -266,7 +266,7 @@ INLINE_SOURCES["PSFHALO"] = INLINE_SOURCES["RESID"] + [
                          "eval_smoothed_parameter", "smooth_parameter",
                          "moffat_alpha_from_fwhm", "moffat_norm",
                          "moffat_elliptical_profile", "normalized_moffat_psf",
-                         "_psfao_image_cached", "_psfao_wave_bin_A",
+                         "_psfao_image_cached", "_psf_spline_coefficients", "_psfao_wave_bin_A",
                          "_psfao_grid_npix", "_psfao_params_at", "_evaluate_psfao",
                          "_mixture_component_key", "_mixture_component_weight",
                          "_mixture_image_cached", "_evaluate_mixture",

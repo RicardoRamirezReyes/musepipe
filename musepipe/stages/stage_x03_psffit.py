@@ -17,6 +17,7 @@ from ..extraction.psffit import PsfFitProducts, _check_background, crosstalk_met
 from ..io import read_json, write_json
 from ..parallel import config_n_jobs
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from .stage_x01_aperture import (
     _load_masks,
     _load_positions,
@@ -95,7 +96,11 @@ def stage_x03_config_from_run(
     cfg.setdefault("x03_bad_windows_A", _bad_windows_from_config(cfg))
     cfg.setdefault("x03_skyline_windows_A", cfg.get("skyline_windows_A", []))
     cfg.setdefault("x03_interpolated_windows_A", cfg.get("stage_e01_interpolated_windows_A", []))
-    cfg.setdefault("x03_wframe", cfg.get("wavelength_frame", "topocentric"))
+    # Sin default: si el run no declara el marco, `_wavelength_frame` lo lee de A4 y si
+    # no, `unavailable`. El "topocentric" que habia aqui se colaba como si fuera
+    # declarado y saltaba A4 (2026-11-09); los cubos de scipost con rvcorr=bary son
+    # baricentricos.
+    cfg.setdefault("x03_wframe", cfg.get("wavelength_frame"))
     cfg.setdefault("x03_bunit", cfg.get("cube_bunit", ""))
     cfg.setdefault("x03_crosstalk_windows_A", [[4860.0, 4880.0], [5880.0, 5905.0], [6560.0, 6570.0]])
     return cfg
@@ -264,11 +269,11 @@ def compute_stage_x03_products(config, paths=None):
     paths = stage_x03_paths(run_id, root) if paths is None else paths
     star_yx_key = cfg.get("x03_star_key", "primary")
     comp_yx_key = cfg.get("x03_source_key", "companion")
+    # `companion_position_from` (cambio 7): el documento de C1p con "psf"; `paths` lleva el usado, para el QC.
+    paths = {**paths, "stage01c_qc_json": positions_qc_path(paths["stage01c_qc_json"], cfg,
+                                                            explicit=cfg.get("x03_positions_qc"))}
     comp_yx, star_yx, _positions_path, _positions_qc = _load_positions(
-        {
-            **paths,
-            "stage01c_qc_json": Path(cfg.get("x03_positions_qc", paths["stage01c_qc_json"])),
-        },
+        paths,
         {"x01_source_key": comp_yx_key, "x01_star_key": star_yx_key},
     )
     psf_model, psf_model_path = _load_psf_model(paths, cfg)

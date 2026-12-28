@@ -21,6 +21,7 @@ from scipy.ndimage import correlate
 from ..config import load_run_config
 from ..io import read_json, write_json
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from ..psf import evaluate_psf_model
 from ..spectral import resolve_lsf_fwhm_A
 from ..stats import robust_sigma
@@ -253,7 +254,7 @@ def _read_optional_json(path):
 
 
 def _positions(paths, cfg):
-    qc = _read_optional_json(paths["stage01c_qc_json"])
+    qc = _read_optional_json(positions_qc_path(paths["stage01c_qc_json"], cfg))  # cambio 7
     star = None
     companion = None
     for key in ("primary", "star"):
