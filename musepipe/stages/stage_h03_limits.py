@@ -587,10 +587,38 @@ def _psf_perturbation_frac(h04_qc, method=None):
     return abs(float(value)) / 100.0, "pooled_all_methods"
 
 
-def _throughput_records(rows, *, h04_qc=None, method=None):
+#: el QC de E4r, para nombrarlo en la procedencia del throughput
+QC_E4R = "stage_h04r_qc.json"
+
+#: En qué eje se lee el throughput (cambio 8 de la re-corrida final; 2.ª auditoría, H5). `snr` (por defecto, como
+#: siempre): el eje S/N de la tabla de E4, `input_snr`, que NO está en σ del ruido (`sigma_flux` es el 1 % del flujo de
+#: la inyección de calibración), así que el S/N del umbral cae en flujos 3–4 veces mayores. `injected_flux`: el flujo
+#: inyectado (`injected_flux` de E4, `line_flux` de E4r), en las unidades nativas del producto, al flujo estadístico
+#: del umbral o del límite (`f_stat_99`, antes de dividir por el throughput).
+THROUGHPUT_AXIS_KEY = "h03_throughput_axis"
+THROUGHPUT_AXES = ("snr", "injected_flux")
+_SNR_KEYS = ("snr", "input_snr", "snr_in", "snr_injected", "injected_snr", "target_snr")
+_FLUX_KEYS = ("injected_flux", "line_flux")
+
+
+def throughput_axis(cfg):
+    """`(eje, de dónde)`: `h03_throughput_axis` o, sin la clave, `snr` (lo de siempre)."""
+
+    value = (cfg or {}).get(THROUGHPUT_AXIS_KEY)
+    if value is None:
+        return "snr", "default"
+    if value not in THROUGHPUT_AXES:
+        raise RuntimeError(f"`{THROUGHPUT_AXIS_KEY}` es {' o '.join(THROUGHPUT_AXES)}, no {value!r}.")
+    return str(value), f"config.{THROUGHPUT_AXIS_KEY}"
+
+
+def _throughput_records(rows, *, h04_qc=None, method=None, response_source=False, axis="snr"):
+    if axis not in THROUGHPUT_AXES:
+        raise RuntimeError(f"unknown throughput axis {axis!r}")
     records = []
     psf_frac, _fuente = _psf_perturbation_frac(h04_qc, method)
-    if psf_frac is None:
+    if psf_frac is None or response_source:
+        # Con la fuente de R (E4r) el modelo de PSF no forma la linea: el error de la fila ya es T (+) q.
         psf_frac = 0.0
     for row in rows:
         row_method = _str_cell(row, ("method", "extractor", "name"))
@@ -600,12 +628,13 @@ def _throughput_records(rows, *, h04_qc=None, method=None):
         # también aquí las metía dos veces (en la mediana y en la dispersión). Sin columna `variant`, nominal.
         if (_str_cell(row, ("variant",), default="nominal") or "nominal") != "nominal":
             continue
-        snr = _float_cell(row, ("snr", "input_snr", "snr_in", "snr_injected", "injected_snr", "target_snr"))
+        snr = _float_cell(row, _SNR_KEYS)
+        x = snr if axis == "snr" else _float_cell(row, _FLUX_KEYS)
         throughput = _float_cell(
             row,
             ("throughput", "throughput_median", "recovery_fraction", "flux_throughput", "recovered_over_injected"),
         )
-        if not np.isfinite(snr) or not np.isfinite(throughput):
+        if not np.isfinite(x) or not np.isfinite(throughput):
             continue
         width_value = _str_cell(
             row,
@@ -631,6 +660,7 @@ def _throughput_records(rows, *, h04_qc=None, method=None):
                 "method": row_method,
                 "template_factor": factor,
                 "snr": float(snr),
+                "x": float(x),
                 "throughput": float(throughput),
                 "throughput_err": combined_err,
             }
@@ -641,7 +671,7 @@ def _throughput_records(rows, *, h04_qc=None, method=None):
 def _group_throughput(records):
     grouped = {}
     for rec in records:
-        key = float(rec["snr"])
+        key = float(rec.get("x", rec["snr"]))
         grouped.setdefault(key, []).append(rec)
     points = []
     for snr, group in grouped.items():
@@ -658,13 +688,27 @@ def _group_throughput(records):
         if vals.size > 1:
             err_components.append(float(np.nanstd(vals, ddof=1)))
         throughput_err = float(math.sqrt(sum(value * value for value in err_components))) if err_components else np.nan
-        points.append({"snr": float(snr), "throughput": throughput, "throughput_err": throughput_err})
-    return sorted(points, key=lambda item: item["snr"])
+        points.append({"x": float(snr), "throughput": throughput, "throughput_err": throughput_err})
+    return sorted(points, key=lambda item: item["x"])
 
 
-def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None):
-    records = _throughput_records(rows, h04_qc=h04_qc, method=method)
-    _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
+def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=None, response_source=False,
+                           axis="snr", flux_target=None):
+    """El throughput de `method` al S/N `snr_target` o, con `axis = "injected_flux"`, al flujo `flux_target`.
+
+    Con `response_source` las filas son las de E4r (la linea con la fuente de R, cambio 5 de la re-corrida final): su
+    `throughput_err` ya es T (+) q (decision del autor, 19-12) y el termino de la PSF +-10 % de E4 no se suma.
+    Con `axis = "injected_flux"` (cambio 8) se lee en el flujo inyectado de cada fila, en unidades nativas;
+    `snr_for_throughput` sigue siendo el S/N del umbral o del limite, y el flujo va en `throughput_source`.
+    """
+    if axis == "injected_flux":
+        if flux_target is None or not np.isfinite(float(flux_target)):
+            raise RuntimeError(f"H03 reads the throughput of {method} at the injected flux and got no finite flux.")
+    records = _throughput_records(rows, h04_qc=h04_qc, method=method, response_source=response_source, axis=axis)
+    if response_source:
+        psf_term = "not_applicable_response_source"
+    else:
+        _psf_frac, psf_term = _psf_perturbation_frac(h04_qc, method)
     matched = []
     for rec in records:
         if rec["method"] != method:
@@ -675,15 +719,16 @@ def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=
         matched.append(rec)
     if not matched:
         raise RuntimeError(
-            f"H03 requires E4 throughput rows for method={method!r}, template_factor={float(template_factor):g}."
+            f"H03 requires E4 throughput rows for method={method!r}, template_factor={float(template_factor):g}"
+            + (" with an injected-flux column (injected_flux or line_flux)." if axis == "injected_flux" else ".")
         )
     points = _group_throughput(matched)
     if not points:
         raise RuntimeError(f"H03 could not build a throughput curve for {method}.")
-    xs = np.asarray([point["snr"] for point in points], dtype=np.float64)
+    xs = np.asarray([point["x"] for point in points], dtype=np.float64)
     ys = np.asarray([point["throughput"] for point in points], dtype=np.float64)
     es = np.asarray([point["throughput_err"] for point in points], dtype=np.float64)
-    target = float(snr_target)
+    target = float(snr_target) if axis == "snr" else float(flux_target)
     if xs.size == 1:
         throughput = float(ys[0])
         err = float(es[0])
@@ -704,12 +749,23 @@ def interpolate_throughput(rows, method, template_factor, snr_target, *, h04_qc=
         raise RuntimeError(f"H03 requires positive finite throughput for {method}.")
     if not np.isfinite(err):
         raise RuntimeError(f"H03 requires throughput uncertainty for {method}; E4 table/QC did not provide it.")
+    if axis == "snr":
+        return {
+            "throughput": throughput,
+            "throughput_err": max(0.0, err),
+            "snr_for_throughput": target,
+            "throughput_source": f"{source}; psf term {psf_term}",
+            "psf_term": psf_term,
+        }
     return {
         "throughput": throughput,
         "throughput_err": max(0.0, err),
-        "snr_for_throughput": target,
-        "throughput_source": f"{source}; psf term {psf_term}",
+        "snr_for_throughput": float(snr_target),
+        "throughput_source": (f"{source} at injected flux {target:.6g} (native units; grid "
+                              f"{xs[0]:.6g}-{xs[-1]:.6g}); psf term {psf_term}"),
         "psf_term": psf_term,
+        "throughput_axis": axis,
+        "flux_for_throughput": target,
     }
 
 
@@ -1374,9 +1430,23 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
     null_by_method = _null_maxima_by_method(paths["h01_null_maxima_npz"])
     h01_rows = _read_csv_rows(paths["halpha_detection_csv"])
     throughput_rows = _read_csv_rows(cfg.get("h03_injection_throughput_csv", paths["injection_throughput_csv"]))
+    axis, axis_source = throughput_axis(cfg)
     if not throughput_rows:
         raise RuntimeError("H03 requires E4 table injection_throughput_by_method.csv.")
 
+    # Cambio 5 de la re-corrida final: los metodos de `h04r_apply_to_methods` toman el throughput de E4r (la linea
+    # con la fuente de R) y no de E4. Sin E4r, o si no paso, es un error: nunca la E4 de siempre en silencio.
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    e4r_rows = {}
+    e4r_qc = None
+    for _m in _e4r_methods(cfg):
+        e4r_rows[_m], e4r_qc = load_response_throughput(
+            stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or root), _m)
     factors = [float(value) for value in cfg.get("h03_template_width_factors", [1.0, 2.0])]
     fap_99 = float(cfg.get("h03_tail_fap_99", 0.01))
     fap_5sigma = float(cfg.get("h03_tail_fap_5sigma", ONE_SIDED_5SIGMA_FAP))
@@ -1459,13 +1529,32 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
                 # El throughput se interpola al S/N del propio limite, no al del umbral.
                 sigma = float(sigma_payload["matched_sigma"])
                 z_for_throughput = (max(f_medido, 0.0) + z_cl * sigma) / sigma
-            throughput_payload = interpolate_throughput(
-                throughput_rows,
-                method,
-                factor,
-                z_for_throughput,
-                h04_qc=h04_qc,
-            )
+            # Cambio 8: con `h03_throughput_axis = "injected_flux"`, el throughput al flujo estadistico del umbral o
+            # del limite (el `f_stat_99` de `limit_conversion_chain`), en las unidades nativas de E4/E4r.
+            flux_for_throughput = None
+            if axis == "injected_flux":
+                if limit_definition == "measured_plus_margin":
+                    f_stat = max(f_medido, 0.0) + z_cl * float(sigma_payload["matched_sigma"])
+                else:
+                    f_stat = z_threshold_for(tail, tail_estimator) * threshold_sigma_from_payload(sigma_payload)
+                flux_for_throughput = f_stat / flux_unit_cgs
+            if method in e4r_rows:
+                throughput_payload = interpolate_throughput(
+                    e4r_rows[method], method, factor, z_for_throughput, response_source=True,
+                    axis=axis, flux_target=flux_for_throughput)
+                throughput_payload["throughput_source"] = (
+                    f"E4r ({QC_E4R}: the line with the source of R, / R of C2, E1 filter; err = T (+) q); "
+                    + throughput_payload["throughput_source"])
+            else:
+                throughput_payload = interpolate_throughput(
+                    throughput_rows,
+                    method,
+                    factor,
+                    z_for_throughput,
+                    h04_qc=h04_qc,
+                    axis=axis,
+                    flux_target=flux_for_throughput,
+                )
             if throughput_payload.get("psf_term") in ("unmeasured_for_method", "absent_in_h04_qc"):
                 open_issues.append(
                     f"{method}: the PSF +-10% term of the throughput error is {throughput_payload['psf_term']} "
@@ -1532,6 +1621,19 @@ def compute_stage_h03_products(config, paths=None) -> StageH03Product:
         },
         "canonical_method": canonical_method,
         "canonical_source": canonical_source,
+        "throughput_by_method_from": {
+            method: ("E4r (the line with the source of R; err = T (+) q, no PSF +-10 % term)" if method in e4r_rows
+                     else "E4 (injection_throughput_by_method.csv)")
+            for method in methods
+        },
+        "e4r_status": None if e4r_qc is None else e4r_qc.get("status"),
+        "throughput_axis": {
+            "axis": axis,
+            "source": axis_source,
+            "meaning": ("E4's input_snr axis at the S/N of the threshold or limit (input_snr is not in noise sigma: "
+                        "2nd audit, H5)" if axis == "snr" else
+                        "the injected flux (injected_flux of E4, line_flux of E4r), at f_stat_99 in native units"),
+        },
         "product_kind": prerequisites["product_kind"],
         "tail": {
             "estimator": tail_estimator,
@@ -1751,6 +1853,9 @@ __all__ = [
     "empirical_upper_quantile",
     "gumbel_isf",
     "interpolate_throughput",
+    "THROUGHPUT_AXES",
+    "THROUGHPUT_AXIS_KEY",
+    "throughput_axis",
     "limit_conversion_chain",
     "LIMIT_DEFINITIONS",
     "measured_flux_for_method_factor",

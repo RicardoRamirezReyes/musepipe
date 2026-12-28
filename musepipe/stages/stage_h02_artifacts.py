@@ -14,6 +14,7 @@ from astropy.io import fits
 from ..config import load_run_config
 from ..io import get_cube_data, read_json, read_wavelength_axis, write_json
 from ..paths import RunPaths
+from ..positions import positions_qc_path
 from ..placebo_windows import placebo_centers_A, rule_summary
 from ..psf import evaluate_psf_model
 from .stage08c_look_elsewhere import empirical_fap, parametric_fap
@@ -508,9 +509,12 @@ def _psf_stamp(psf_model, wave_A, shape, center_yx):
 
 
 def _compute_t2_from_files(paths, cfg, signal_wave_A):
+    # Fuera del try (cambio 7): sin el documento de C1p con `companion_position_from = "psf"`, E2 para; no deja T2
+    # «unavailable» en silencio.
+    positions_path = positions_qc_path(paths["stage01c_qc_json"], cfg)
     try:
         cube, wave, cube_path = _load_signal_cube_and_wave(paths)
-        qc01c = read_json(paths["stage01c_qc_json"])
+        qc01c = read_json(positions_path)
         psf_model = read_json(paths["psf_model_json"])
         yx = _companion_yx_from_qc(qc01c)
         channel = _nearest_index(wave, signal_wave_A)

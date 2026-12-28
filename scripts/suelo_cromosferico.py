@@ -39,22 +39,29 @@ def suelo(teff_k: float) -> float:
     return MANARA13["A"] * math.log10(teff_k) + MANARA13["B"]
 
 
-def factor_linea(run_id: str) -> float:
-    """Factor de calibración de la línea detectada de un run, declarado en la variable de entorno `MUSE_FACTOR_LINEA`
-    («RUN:factor[,RUN:factor]»). Sin ella, 1.0: el resultado de siempre.
+#: La variable de la corrección de la noche mala de ROXs 12 b, que ya no existe (cambio 10 de la re-corrida final).
+FACTOR_LINEA_ENV = "MUSE_FACTOR_LINEA"
 
-    Para qué (autor, 2026-12-02: «sí, aplica la corrección de la noche mala»): en el cubo del paper de ROXs 12 b, una línea
-    inyectada con la PSF real de cada exposición se recupera en 0.95556 con el PSF fit (0.999 en el cubo de la noche
-    buena; `~/muse_sesion_20261124/inyeccion_porexp/e1_lectura.json`), porque la noche mala reparte la luz del compañero
-    más allá del modelo de PSF del cubo. Las cifras del paper se rehicieron con
-    `MUSE_FACTOR_LINEA=ROXs12b_sin270_20261115:1.04651`. Hasta la re-corrida final, que debe llevarlo a la cadena (E3/G2/
-    G3), esta variable es el único sitio donde vive la corrección."""
+
+class FactorLineaError(RuntimeError):
+    """`MUSE_FACTOR_LINEA` está puesta y ya no existe."""
+
+
+def sin_factor_linea() -> None:
+    """Para si `MUSE_FACTOR_LINEA` está puesta (y no vacía): la variable ya no existe (cambio 10 de la re-corrida final).
+
+    De 2026-12-02 a la re-corrida, la corrección de la noche mala de ROXs 12 b (la línea del PSF fit / 0.95556: la noche
+    mala reparte la luz del compañero más allá del modelo de PSF del cubo) vivía solo en esta variable, que multiplicaba
+    el flujo de la línea detectada por f y L_acc y Ṁ por f^a en los scripts del paper. Con C2 por exposición dividida
+    por R (cambios 1–3) la corrección la lleva la cadena, con las mismas exposiciones y pesos, y aplicarla además la
+    contaría dos veces (plan de la re-corrida, punto e). Sin la variable, las cifras salen de la cadena; con ella, este
+    error, nunca un factor en silencio."""
     import os
-    for par in filter(None, os.environ.get("MUSE_FACTOR_LINEA", "").split(",")):
-        r, f = par.rsplit(":", 1)
-        if r.strip() == run_id:
-            return float(f)
-    return 1.0
+    valor = os.environ.get(FACTOR_LINEA_ENV, "")
+    if valor.strip():
+        raise FactorLineaError(
+            f"`{FACTOR_LINEA_ENV}` = {valor!r}: la variable ya no existe (cambio 10 de la re-corrida final). La corrección "
+            "de la noche mala de ROXs 12 b la lleva la cadena (C2 por exposición dividida por R); quita la variable.")
 
 
 def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
@@ -67,15 +74,11 @@ def lacc_hal(run_id: str, root: Path | None = None) -> tuple[float, str]:
     from musepipe.config import load_run_config
     from musepipe.stages.stage_h03_limits import L_SUN_ERG_S, lacc_lsun_from_lha
     root = ROOT if root is None else Path(root)
+    sin_factor_linea()      # cambio 10: la corrección de la noche mala la lleva la cadena
     rd = root / "runs" / run_id / "stages"
     g3 = json.loads((rd / "stage_g3_qc.json").read_text())
     if g3.get("mdot_label") != "upper_limit":
-        lacc = float(g3["combined_accretion"]["l_acc_lsun"])
-        f = factor_linea(run_id)
-        if f != 1.0:        # el flujo de la línea × f → L_acc × f^a (relación L_acc–L_Hα del run)
-            cfg = load_run_config(run_id, project_root=root).config
-            lacc *= f ** float(cfg["h03_lacc_lha_a"])
-        return lacc, "detection"
+        return float(g3["combined_accretion"]["l_acc_lsun"]), "detection"
     cfg = load_run_config(run_id, project_root=root).config
     canon = json.loads((rd / "stage_x11_qc.json").read_text())["canonical_method"]
     h3 = json.loads((rd / "stage_h03_qc.json").read_text())

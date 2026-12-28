@@ -430,12 +430,81 @@ def compute_stage_g2(cfg, paths):
         "halpha_reconciliation_v3": v3,
         "open_issues": open_issues,
     }
+    # Cambio 9 de la re-corrida final (autor, 20-12: «q de E4r en G2 y G3»): con E4r, el error del throughput
+    # (T (+) q: el borron medido en el rojo y supuesto igual en Halpha) va en cuadratura con el del flujo de Halpha.
+    # Sin E4r, el QC no cambia.
+    t_err_frac, t_err_source = _resolve_throughput_err(cfg, paths, canonical)
+    if t_err_frac is not None:
+        qc["throughput_err_frac"] = t_err_frac
+        qc["throughput_err_source"] = t_err_source
+        qc["halpha_flux_err_total"] = halpha_flux_err_total(ha, t_err_frac, t_err_source)
     return measurements, qc
+
+
+def halpha_flux_err_total(ha, throughput_err_frac, source):
+    """El error total del flujo de Halpha del ajuste: el del ajuste (+) el relativo del throughput × el flujo.
+
+    El throughput NO divide a `flux_fit` (solo a las cotas), pero su error es el de la correccion que C2 ya hizo
+    al dividir por R: entra igual en el flujo detectado. Sin Halpha o sin un `flux_fit` finito, `None` en los
+    numeros y el motivo.
+    """
+    out = {"throughput_err_frac": float(throughput_err_frac), "throughput_err_source": source,
+           "rule": "flux_fit_err (+) throughput_err_frac * |flux_fit| (cambio 9; autor 20-12: q de E4r en G2 y G3)"}
+    flux = float(getattr(ha, "flux_fit", np.nan)) if ha is not None else np.nan
+    err = float(getattr(ha, "flux_fit_err", np.nan)) if ha is not None else np.nan
+    if not (np.isfinite(flux) and np.isfinite(err)):
+        out.update(status=None if ha is None else ha.status, flux_fit=None, flux_fit_err=None, flux_fit_err_sys=None,
+                   flux_fit_err_total=None, reason="no Halpha, or its Gaussian fit has no finite flux and error")
+        return out
+    sys_abs = float(throughput_err_frac) * abs(flux)
+    out.update(status=ha.status, flux_fit=flux, flux_fit_err=err, flux_fit_err_sys=sys_abs,
+               flux_fit_err_total=float(np.hypot(err, sys_abs)), reason=None)
+    return out
+
+
+def _resolve_throughput_err(cfg, paths, method):
+    """`(error relativo, fuente)` del throughput que lleva el flujo; `(None, None)` si no sale de E4r.
+
+    Solo E4r da un error que corresponde al flujo detectado (T (+) q, decision del autor del 19-12 para E3 y del
+    20-12 para G2 y G3); con `g2_throughput` declarado o con el throughput de E4, nada cambia.
+    """
+    if cfg.get("g2_throughput") is not None:
+        return None, None
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    if method not in _e4r_methods(cfg):
+        return None, None
+    _filas, qc4r = load_response_throughput(
+        stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or paths["paths"].project_root), method)
+    per = ((qc4r.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
+    t, err = per.get("throughput"), per.get("err")
+    if t is None or err is None or not (float(t) > 0 and np.isfinite(float(err)) and float(err) >= 0):
+        raise RuntimeError(f"stage_h04r_qc.json no trae throughput y err finitos para {method!r}: {per!r}")
+    return float(err) / float(t), "stage_h04r_qc.per_method_at_snr5: err / throughput (err = T (+) q)"
 
 
 def _resolve_throughput(cfg, paths, method):
     if cfg.get("g2_throughput") is not None:
         return float(cfg["g2_throughput"]), "config.g2_throughput"
+    # Cambio 5 de la re-corrida final: con `h04r_apply_to_methods`, el de E4r (la linea con la fuente de R). Sin E4r,
+    # o si no paso, error: nunca el de E4 en silencio.
+    from .stage_h04r_response_injection import (
+        apply_to_methods as _e4r_methods,
+        load_response_throughput,
+        stage_h04r_paths,
+    )
+
+    if method in _e4r_methods(cfg):
+        _filas, qc4r = load_response_throughput(
+            stage_h04r_paths(cfg["run_id"], cfg.get("project_root") or paths["paths"].project_root), method)
+        per = ((qc4r.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
+        if per.get("throughput") is None or not float(per["throughput"]) > 0:
+            raise RuntimeError(f"stage_h04r_qc.json no trae un throughput positivo para {method!r}.")
+        return float(per["throughput"]), "stage_h04r_qc.per_method_at_snr5"
     h04 = _read_optional(paths["paths"].stage_dir / "stage_h04_qc.json") or {}
     per = ((h04.get("throughput") or {}).get("per_method_at_snr5") or {}).get(method) or {}
     if per.get("throughput") is not None and float(per["throughput"]) > 0:

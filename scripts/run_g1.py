@@ -31,6 +31,7 @@ from astropy.io import fits
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from musepipe.config import load_run_config  # noqa: E402
 from musepipe.covariance import (
     bootstrap_corr_length_error,
     combine_budget_quadrature,
@@ -46,6 +47,22 @@ BIAS_THRESHOLD = 0.05
 # with no rows in the E4 table (historical runs) get verdict "absent": never
 # validated, never mistaken for "rejected".
 METHODS = ("aperture", "optimal_ls", "optimal_psfsub", "psffit", "sgf", "lpm")
+
+#: Los controles de los que sale la covarianza espectral (cambio 14 de la re-corrida final, 2026-12-21): los del
+#: metodo canonico, que es el espectro que ajusta G3 (``musepipe/models/observed.py`` lee esta covarianza del npz que
+#: escribe G1). Antes eran siempre los de psffit. G1 corre antes que D1 y D2, asi que el canonico sale del config del
+#: run (``x11_canonical_method``, o ``canonical_method``, el mismo orden que D2), no del QC de D2; sin ninguna de las
+#: dos claves, ``psffit``: lo de siempre, al bit. Mismos nombres de fichero que D1 (``stage_x10_paths``).
+CONTROLS_FILES = {
+    "aperture": "spec_aperture_controls.npz",
+    "optimal_ls": "spec_optimal_controls.npz",
+    "optimal_psfsub": "spec_optimal_psfsub_controls.npz",
+    "psffit": "spec_psffit_controls.npz",
+    "sgf": "spec_sgf_controls.npz",
+    "lpm": "spec_lpm_controls.npz",
+}
+DEFAULT_CONTROLS_METHOD = "psffit"
+CANONICAL_KEYS = ("x11_canonical_method", "canonical_method")
 
 
 def _thr(rows, method, pos, *, snr=5.0, fwhm_scale=1.0, variant="nominal"):
@@ -105,15 +122,24 @@ def covariance_npz_payload(cov):
     }
 
 
-def build_g1(run_id, project_root=None):
-    root = Path(project_root or Path.cwd()).resolve()
-    run_dir = root / "runs" / run_id
-    stage_dir = run_dir / "stages"
-    tables_dir = run_dir / "tables"
-    tables_dir.mkdir(exist_ok=True)
+def controls_method(cfg) -> tuple[str, str]:
+    """(metodo cuyos controles dan la covarianza, de donde sale): el canonico del config, o psffit sin el."""
+    for key in CANONICAL_KEYS:
+        value = (cfg or {}).get(key)
+        if value:
+            if value not in CONTROLS_FILES:
+                raise ValueError(f"G1: `{key}` = {value!r} no es un metodo con controles ({sorted(CONTROLS_FILES)}).")
+            return str(value), f"config.{key}"
+    return DEFAULT_CONTROLS_METHOD, "default_psffit"
 
-    # --- spectral covariance from the psffit controls (continuum-agnostic rows) ---
-    z = np.load(stage_dir / "spec_psffit_controls.npz", allow_pickle=True)
+
+def channel_covariance(stage_dir, method):
+    """La covarianza espectral de G1 con los controles de ``method``. No escribe nada.
+
+    Devuelve (cov, n_eff_med, boot_err, n_controles). Es lo que hacia ``build_g1`` en linea, en el mismo orden.
+    """
+    stage_dir = Path(stage_dir)
+    z = np.load(stage_dir / CONTROLS_FILES[method], allow_pickle=True)
     ctrl = np.asarray(z["control_spectra"], dtype=np.float64)
     # G3 (observed.rebin_for_fit / _block_upper_waves, WP-G3R-6) requires the
     # covariance block_bounds to index the GOOD-channel subspace: the last bound
@@ -127,6 +153,20 @@ def build_g1(run_id, project_root=None):
     neff_blocks = [b["n_eff_over_n"] for b in cov["blocks"] if np.isfinite(b["n_eff_over_n"])]
     n_eff_med = float(np.median(neff_blocks)) if neff_blocks else float("nan")
     boot_err = bootstrap_corr_length_error(ctrl, block_size=200, max_lag=15, n_boot=200, seed=0)
+    return cov, n_eff_med, boot_err, int(ctrl.shape[0])
+
+
+def build_g1(run_id, project_root=None):
+    root = Path(project_root or Path.cwd()).resolve()
+    run_dir = root / "runs" / run_id
+    stage_dir = run_dir / "stages"
+    tables_dir = run_dir / "tables"
+    tables_dir.mkdir(exist_ok=True)
+
+    # --- spectral covariance from the canonical method's controls (cambio 14; psffit without the key) ---
+    cfg = load_run_config(run_id, project_root=root).config
+    cov_method, cov_method_source = controls_method(cfg)
+    cov, n_eff_med, boot_err, n_ctrl = channel_covariance(stage_dir, cov_method)
 
     # --- spatial inflation: adjacent-channel differences in a source-free corner ---
     # Sobre diferencias de canales vecinos y no sobre una mediana de continuo: esta mide la estructura del halo
@@ -192,16 +232,18 @@ def build_g1(run_id, project_root=None):
         w = csv.DictWriter(f, fieldnames=["method", "axis", "range_frac", "note"])
         w.writeheader(); w.writerows(sens_rows)
 
-    n_ctrl = int(ctrl.shape[0])
     qc = {
         "stage": "g1_extraction_validation",
         "run_id": run_id,
         "provisional": True,
-        "inputs": {"g0_qc": "stage_g0_qc.json", "e4_throughput": "tables/injection_throughput_by_method.csv"},
+        "inputs": {"g0_qc": "stage_g0_qc.json", "e4_throughput": "tables/injection_throughput_by_method.csv",
+                   "controls": f"stages/{CONTROLS_FILES[cov_method]}"},
         "method_verdicts": verdicts,
         "bias_budget_table": "tables/g1_bias_budget.csv",
         "covariance": {
             "spectral_file": "stages/g1_channel_covariance.npz",
+            "controls_method": cov_method,
+            "controls_method_source": cov_method_source,
             "corr_length_channels_median": cov["corr_length_channels_median"],
             "corr_length_bootstrap_err": boot_err,
             "n_eff_over_n_median": n_eff_med,

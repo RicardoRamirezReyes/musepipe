@@ -77,6 +77,7 @@ Cadena ROXs 12 (A→G). Los QC viven en `runs/<RUN>/stages/`.
 | B2 | Xcorr / franjas | `musepipe/stages/stage02_xcorr.py` | `scripts/stage02_xcorr.sh` | `stage02_xcorr_qc.json` |
 | B3 | Localización del compañero | `musepipe/stages/stage01c_localize.py` | `scripts/stage01c_localize.sh` | `stage01c_qc.json` |
 | C1 | PSF cromática (Moffat/Psfao), **por observación** por defecto | `musepipe/stages/stage_e01_psf.py` (+`stage_e01_psfao.py`, `stage_e01_perobs.py`) | `scripts/stage_e01_psf.sh` | `stage_e01_qc.json`, `psf_model.json` (forma `mixture`), `psf_model_perobs.json` |
+| C1p | Posición del compañero con la PSF de C1 (opcional; la leen las etapas posteriores con `companion_position_from = "psf"`) | `musepipe/stages/stage_c1p_psf_position.py` | — | `stage_c1p_psf_position_qc.json` |
 | C1b | Resta la PSF de cada exposición y combina después | `musepipe/stages/stage_e01b_perobs_subtract.py` | — | `stage_e01b_qc.json`, `cube_psfsub_perobs.fits` |
 | 04b | Fondo local (superficie) | `musepipe/stages/stage04b_local_surface.py` | — | `stage04b_qc.json` |
 | C2 | Extracción por apertura | `musepipe/stages/stage_x01_aperture.py` | `scripts/stage_x01_aperture.sh` | `spec_aperture_qc.json` |
@@ -92,6 +93,7 @@ Cadena ROXs 12 (A→G). Los QC viven en `runs/<RUN>/stages/`.
 | E2 | Batería de artefactos | `musepipe/stages/stage_h02_artifacts.py` | `scripts/stage_h02_artifacts.sh` | `stage_h02_qc.json` |
 | E3 | Límites superiores (Ṁ) | `musepipe/stages/stage_h03_limits.py` | `scripts/stage_h03_limits.sh` | `stage_h03_qc.json` |
 | E4 | Inyección-recuperación | `musepipe/stages/stage_h04_injection.py` | `scripts/stage_h04_injection.sh` | `stage_h04_qc.json` |
+| E4r | Rendimiento de Hα con la fuente de R (opcional; tras D2 y E1) | `musepipe/stages/stage_h04r_response_injection.py` | — | `stage_h04r_qc.json` |
 | E5 | Curvas de contraste | `musepipe/stages/stage_h05_contrast.py` | — | `stage_h05_qc.json` |
 | E6 | Curvas ROC | `musepipe/stages/stage_h06_roc.py` | — | `stage_h06_qc.json` |
 | F1 | Paquete final + gate | `musepipe/report.py` | `scripts/build_report.py` | `report/run_summary.json` |
@@ -277,6 +279,9 @@ musepipe/
   apertures.py    aperturas y controles al mismo radio
   localfit.py     ajuste y sustraccion de superficies locales
   psf.py, stripes.py, covariance.py, injection.py, halosub.py, parallel.py
+  blur.py         borron por exposicion: cuanto mas ancho que la primaria sale el companero
+  response.py     respuesta R(λ) de C2 por exposicion: la primaria ensanchada puesta en los controles
+  positions.py    que documento de posiciones leen las etapas tras C1 (B3 o C1p, `companion_position_from`)
   stages/         implementaciones de etapas migradas
   extraction/     SpectrumProduct (contenedor canonico) y los extractores
   reduction/      driver de esorex, cielo/ZAP, telurico, combinacion

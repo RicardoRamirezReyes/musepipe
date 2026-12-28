@@ -270,6 +270,7 @@ CADENAS = vp.CADENAS_CON_PESO[0]
 
 
 @pytest.mark.external_data
+@unittest.skip("las cifras del paper de hoy llevan MUSE_FACTOR_LINEA, que ya no existe (cambio 10 de la re-corrida final): se rehacen con la re-corrida y esta clase se reescribe contra el paper nuevo (autor, 21-12)")
 class DatosRealesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -281,8 +282,7 @@ class DatosRealesTests(unittest.TestCase):
         tb.fija_raiz(cls.raiz)
         cls.K = tc.Cadenas([CADENAS])
         cls.tex = vp.TEX.read_text()
-        with vp.factor_linea():
-            cls.res = dr.calcula(cls.K, cls.raiz, tex=cls.tex)
+        cls.res = dr.calcula(cls.K, cls.raiz, tex=cls.tex)
 
     @classmethod
     def tearDownClass(cls):

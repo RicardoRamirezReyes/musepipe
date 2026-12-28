@@ -84,8 +84,8 @@ def cotas_de_lineas(obj, ccm):
     if ha["status"] != "detected":
         return {"objeto": obj.nombre, "nota": f"Halpha {ha['status']}: sin cota de lineas"}
     f_ha = float(ha["flux_direct"])
-    from scripts import suelo_cromosferico as _sc          # noche mala de ROXs 12 b: el factor de la línea (MUSE_FACTOR_LINEA)
-    f_ha *= _sc.factor_linea(obj.run_id)
+    from scripts import suelo_cromosferico as _sc          # cambio 10: sin el factor de la noche mala (lo lleva la cadena)
+    _sc.sin_factor_linea()
     k_ha = ccm.a_lambda_over_av(float(ha["rest_A"]))
     out = {"objeto": obj.nombre, "f_ha_direct_cgs": f_ha * escala}
 

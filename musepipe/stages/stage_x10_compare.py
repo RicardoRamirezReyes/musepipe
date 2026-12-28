@@ -41,6 +41,37 @@ METHOD_ORDER = ("aperture", "optimal_ls", "optimal_psfsub", "psffit", "sgf", "lp
 #: Se compara contra `CUBESRC`, que estampa C3. Anadir una entrada aqui es
 #: declarar que esa procedencia produce el MISMO dato en otra combinacion.
 DERIVED_CUBE_SOURCES = frozenset({by_id("C1b").slug})
+#: Modo de extraccion que justifica un `INCUBESH` que no es de un cubo (cambio 13 de
+#: la re-corrida final, 2026-12-21). C2 por exposicion (`x01_extraction =
+#: per_exposure`, cambio 1) mide el compañero en CADA exposicion y combina las
+#: medidas: su entrada no es un cubo sino el plan que nombra las exposiciones, y
+#: `INCUBESH` es el sha de ese plan (`EXTRMODE`, `NEXP`, `COMBMODE` en la cabecera).
+#: Los productos del cubo combinado se siguen exigiendo de UN solo cubo entre ellos.
+PER_EXPOSURE_EXTRACTION = "per_exposure"
+
+
+def is_per_exposure(product: SpectrumProduct) -> bool:
+    """El producto declara que se extrajo por exposicion (`EXTRMODE`), no de un cubo combinado."""
+    return str(product.header.get("EXTRMODE", "")).strip() == PER_EXPOSURE_EXTRACTION
+
+
+def per_exposure_inputs(products: dict[str, SpectrumProduct], *, required=METHOD_ORDER) -> dict[str, dict]:
+    """Lo que D1 declara en su QC de los productos extraidos por exposicion; {} si no hay ninguno."""
+    out = {}
+    for name in required:
+        product = products.get(name)
+        if product is None or not is_per_exposure(product):
+            continue
+        header = product.header
+        out[name] = {
+            "extraction_mode": PER_EXPOSURE_EXTRACTION,
+            "incube": str(header.get("INCUBE", "")),
+            "incubesh": str(header.get("INCUBESH", "")),
+            "n_exposures": int(header["NEXP"]) if header.get("NEXP") is not None else None,
+            "combination": str(header.get("COMBMODE", "")),
+            "response_division": str(header.get("RESPDIV", "")) or None,
+        }
+    return out
 CONTINUUM_METHODS = ("aperture", "optimal_ls", "optimal_psfsub", "psffit")
 CONTINUUM_COMPARISON_MODE = "raw_total_continuum"
 LINE_COMPARISON_MODE = "local_continuum_subtracted_throughput_line"
@@ -275,10 +306,23 @@ def validate_product_set(products: dict[str, SpectrumProduct], *, required=METHO
     if wave_ref.size > 1 and np.any(np.diff(wave_ref) <= 0):
         raise ValueError("Wavelength grid must be strictly increasing.")
     wframe_ref = str(ref.header["WFRAME"])
-    incubesh_ref = str(ref.header["INCUBESH"])
     run_id_ref = str(ref.header["RUNID"])
     normrad_ref = float(ref.header["NORMRAD"])
     derived_inputs: dict[str, str] = {}
+    # El "mismo cubo madre" se exige entre los productos del cubo combinado. Su
+    # referencia es el primero de ellos: `aperture` mientras C2 extraiga del cubo
+    # (lo de siempre, al bit), `optimal_ls` si C2 extrae por exposicion. Los
+    # productos por exposicion se exigen de UN solo plan entre ellos.
+    per_exposure = [name for name in required if is_per_exposure(products[name])]
+    cube_names = [name for name in required if name not in per_exposure]
+    plain = [name for name in cube_names
+             if str(products[name].header.get("CUBESRC", "")).strip() not in DERIVED_CUBE_SOURCES]
+    cube_ref_name = (plain or cube_names or [None])[0]
+    incubesh_ref = str(products[cube_ref_name].header["INCUBESH"]) if cube_ref_name else None
+    if per_exposure:
+        planes = {name: str(products[name].header["INCUBESH"]) for name in per_exposure}
+        if len(set(planes.values())) > 1:
+            raise ValueError(f"Per-exposure products come from different exposure plans (INCUBESH): {planes}.")
 
     for name in required[1:]:
         product = products[name]
@@ -290,7 +334,9 @@ def validate_product_set(products: dict[str, SpectrumProduct], *, required=METHO
             raise ValueError(f"{name} RUNID differs from {ref_name}.")
         if str(product.header["WFRAME"]) != wframe_ref:
             raise ValueError(f"{name} WFRAME differs from {ref_name}.")
-        if str(product.header["INCUBESH"]) != incubesh_ref:
+        if name in per_exposure or name == cube_ref_name:
+            pass
+        elif str(product.header["INCUBESH"]) != incubesh_ref:
             # "Mismo cubo madre" (spec D1 §1) dejo de ser literal cuando C1b
             # resta la primaria en CADA exposicion y combina los residuos: el
             # psfsub sale de ESE cubo y su hash no puede coincidir con el de los
@@ -302,7 +348,7 @@ def validate_product_set(products: dict[str, SpectrumProduct], *, required=METHO
             source = str(product.header.get("CUBESRC", "")).strip()
             if source not in DERIVED_CUBE_SOURCES:
                 raise ValueError(
-                    f"{name} INCUBESH differs from {ref_name} and declares no recognized "
+                    f"{name} INCUBESH differs from {cube_ref_name} and declares no recognized "
                     f"derived-cube source (CUBESRC={source or 'absent'!s}; "
                     f"expected one of {sorted(DERIVED_CUBE_SOURCES)})."
                 )
@@ -317,7 +363,15 @@ def validate_product_set(products: dict[str, SpectrumProduct], *, required=METHO
     for name, source in sorted(derived_inputs.items()):
         warnings_list.append(
             f"{name} was extracted from a derived cube ({source}), so its INCUBESH differs "
-            f"from {ref_name}; wavelength grid, RUNID, WFRAME and NORMRAD were verified equal."
+            f"from {cube_ref_name}; wavelength grid, RUNID, WFRAME and NORMRAD were verified equal."
+        )
+    for name in per_exposure:
+        header = products[name].header
+        warnings_list.append(
+            f"{name} was extracted per exposure (EXTRMODE={PER_EXPOSURE_EXTRACTION}, NEXP={header.get('NEXP')}, "
+            f"COMBMODE={header.get('COMBMODE')}): its INCUBESH is the exposure plan's, not a cube's; the "
+            f"combined-cube products were checked against {cube_ref_name}, and wavelength grid, RUNID, WFRAME "
+            "and NORMRAD were verified equal."
         )
     scalerefs = {}
     for name in required:
@@ -1760,6 +1814,11 @@ def compute_stage_x10_products(config, paths=None) -> StageX10Product:
     qc["control_products"] = {
         method: str(path) for method, path in _control_paths_from_config(cfg, paths).items() if Path(path).exists()
     }
+    # Cambio 13 de la re-corrida final: un producto por exposicion se declara aqui (solo si lo hay: sin el,
+    # el QC es el de siempre).
+    declared = per_exposure_inputs(products)
+    if declared:
+        qc["per_exposure_inputs"] = declared
     return StageX10Product(products=products, rows=rows, control_rows=control_rows, qc=_json_ready(qc))
 
 
@@ -1927,6 +1986,9 @@ __all__ = [
     "stage_x10_paths",
     "throughput_for_comparison",
     "validate_product_set",
+    "PER_EXPOSURE_EXTRACTION",
+    "is_per_exposure",
+    "per_exposure_inputs",
     "write_stage_x10_products",
 ]
 

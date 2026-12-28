@@ -257,10 +257,8 @@ def objeto(obj, manara: dict) -> dict:
     filas = {r["name"]: r for r in obj.filas("g2_line_measurements.csv")}
     g3 = obj.qc("stage_g3_qc.json")["combined_accretion"]
     lacc_ha = float(g3["l_acc_lsun"])
-    from scripts import suelo_cromosferico as _sc            # noche mala de ROXs 12 b: el factor de la línea (MUSE_FACTOR_LINEA)
-    _f = _sc.factor_linea(obj.run_id) if hasattr(obj, "run_id") else 1.0
-    if _f != 1.0:
-        lacc_ha *= _f ** float(cfg["h03_lacc_lha_a"])           # relación L_acc–L_Hα del run (1.13, Alcalá 2017)
+    from scripts import suelo_cromosferico as _sc            # cambio 10: sin el factor de la noche mala (lo lleva la cadena)
+    _sc.sin_factor_linea()
     deteccion = g3.get("kind") == "detection"
     ficha = load_target(obj.slug, project_root=ROOT) or {}
     fisica = ficha.get("fisica") or {}

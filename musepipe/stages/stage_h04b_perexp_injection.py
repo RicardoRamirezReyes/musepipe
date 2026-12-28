@@ -115,7 +115,10 @@ def stage_h04b_config_from_run(run_id=None, *, project_root=None, overrides=None
                                     allow_run_id_mismatch=allow_run_id_mismatch)
     cfg.setdefault("x06b_apertures", x01.get("x01_apertures"))
     cfg.setdefault("x06b_annulus_bkg_px", list(x01.get("x01_annulus_bkg_px", [8.0, 14.0, 30.0])))
-    cfg.setdefault("x06b_n_controls", int(x01.get("x01_n_controls", 8)))
+    # El numero de controles es el de C2 (`x01_control_apertures`, 38 posiciones en los runs = 33 controles tras
+    # excluir las de menos de 25 grados del compañero). Antes se leia `x01_n_controls`, una clave que C2 no tiene y
+    # ningun run declara: siempre 8 posiciones, 7 controles (cambio 15 de la re-corrida final, 2026-12-22).
+    cfg.setdefault("x06b_n_controls", int(x01.get("x01_control_apertures", 8)))
     cfg.setdefault("x06b_methods", list(METODOS))
     cfg.setdefault("x06b_combine", "invvar")
     cfg.setdefault("x06b_group_by", "none")
@@ -295,7 +298,7 @@ def compute_stage_h04b_products(config, paths=None) -> StageH04bProduct:
         raise PerExpInjectionError(
             f"{len(faltan)} exposiciones del plan no tienen modelo en la mezcla: {faltan[:3]}...")
 
-    star_yx, comp_yx, _shape = _positions(paths, plan)
+    star_yx, comp_yx, _shape = _positions(paths, plan, cfg)
     npix = int(plan.crop_npix)
     controles = same_radius_control_positions(
         comp_yx, star_yx, npix, npix, n_positions=int(cfg["x06b_n_controls"]))
